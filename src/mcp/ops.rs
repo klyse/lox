@@ -1142,6 +1142,7 @@ mod tests {
             also: vec![],
             source: source.into(),
             live: None,
+            inverted: false,
         };
         let mut w = Wiring {
             config: "cached".into(),

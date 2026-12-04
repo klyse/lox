@@ -22,6 +22,10 @@ pub struct Param {
     /// The value Loxone Config writes when the block is placed (Lox Logic's
     /// corpus-observed defaults); views hide these unless asked
     pub default: bool,
+    /// The connector is inverted (`Inv="true"`): the GUI's checkbox idiom,
+    /// a constant 1 on an unwired input. `value` is the inverted value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inverted: bool,
 }
 
 /// One block (`<C>` object) of the config.
@@ -94,6 +98,9 @@ pub struct Wire {
     /// Inputs only: the other blocks the same source drives (fan-out)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
+    /// The wire's sink connector inverts the signal (`Inv="true"`)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inverted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -199,6 +206,10 @@ pub struct WireView {
     /// Miniserver streams
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<LiveValue>,
+    /// The wire's sink connector inverts the signal (`Inv="true"` in Loxone
+    /// Config): the sink reads NOT the source
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inverted: bool,
 }
 
 /// The current value of a streamed state, as `get_wiring` with `live` reports
@@ -343,6 +354,8 @@ pub struct Logic {
     ports: HashMap<String, Vec<(String, String)>>,
     /// raw wires (source, sink)
     raw_wires: Vec<(String, String)>,
+    /// connectors that invert their input (`Inv="true"`)
+    inverted: HashSet<String>,
     title_count: HashMap<String, usize>,
     doc: loxone_config::LoxoneDoc,
     sources: OnceLock<std::result::Result<Vec<(String, String)>, String>>,
@@ -358,6 +371,7 @@ struct Index {
     wires_out: HashMap<String, Vec<String>>,
     ports: HashMap<String, Vec<(String, String)>>,
     raw_wires: Vec<(String, String)>,
+    inverted: HashSet<String>,
     title_count: HashMap<String, usize>,
 }
 
@@ -478,10 +492,25 @@ impl Logic {
                 l.port_owner
                     .insert(u.clone(), (obj.uuid.clone(), k.clone()));
             }
+            l.inverted
+                .extend(pv.iter().filter(|p| p.inv).map(|p| p.uuid.clone()));
             let params = pv
                 .iter()
-                .filter(|p| p.inputs.is_empty() && !p.inv)
+                .filter(|p| p.inputs.is_empty())
                 .filter_map(|p| {
+                    if p.inv {
+                        // unwired and inverted: the constant 0 reads as 1
+                        let value = match p.def.as_deref() {
+                            None | Some("0") => "1".to_string(),
+                            Some(v) => format!("NOT {v}"),
+                        };
+                        return Some(Param {
+                            key: p.key.clone(),
+                            value,
+                            default: false,
+                            inverted: true,
+                        });
+                    }
                     let v = p.def.clone()?;
                     Some(Param {
                         default: loxone_config::observed_defaults::observed_default(
@@ -490,6 +519,7 @@ impl Logic {
                         ) == Some(v.as_str()),
                         key: p.key.clone(),
                         value: v,
+                        inverted: false,
                     })
                 })
                 .collect();
@@ -580,6 +610,7 @@ impl Logic {
             wires_out: l.wires_out,
             ports: l.ports,
             raw_wires: l.raw_wires,
+            inverted: l.inverted,
             title_count: l.title_count,
             doc,
             sources: OnceLock::new(),
@@ -729,6 +760,24 @@ impl Logic {
         out
     }
 
+    /// Every wire with refs folded out, and whether its sink inverts it.
+    /// The flag sits on the sink connector the wire enters, or on the
+    /// folded sink behind a ref.
+    pub fn folded_wires_inv(&self) -> BTreeSet<(String, String, bool)> {
+        let mut out = BTreeSet::new();
+        for (from, to) in &self.raw_wires {
+            for s in self.upstream(from, 0) {
+                for d in self.downstream(to, 0) {
+                    if s != d {
+                        let inv = self.inverted.contains(to) || self.inverted.contains(&d);
+                        out.insert((s.clone(), d, inv));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// A ref stands in for the object it mirrors.
     pub fn resolve_center<'a>(&'a self, uuid: &'a str) -> &'a str {
         match self.blocks.get(uuid) {
@@ -774,6 +823,7 @@ impl Logic {
                         source: s.clone(),
                         via: via(src, &s),
                         also,
+                        inverted: self.inverted.contains(port),
                     };
                     if !inputs
                         .iter()
@@ -795,6 +845,7 @@ impl Logic {
                         source: port.clone(),
                         via: via(sink, &d),
                         also: Vec::new(),
+                        inverted: self.inverted.contains(sink) || self.inverted.contains(&d),
                     };
                     if !outputs
                         .iter()
@@ -894,6 +945,7 @@ impl Logic {
             also: w.also.iter().map(|a| self.block_ref(a, None)).collect(),
             source: w.source.clone(),
             live: None,
+            inverted: w.inverted,
         };
         let traced = |up: bool, depth: usize| -> Vec<TraceView> {
             self.trace(&c.uuid, up, depth)
@@ -1455,18 +1507,23 @@ impl Logic {
 
     // ── History ─────────────────────────────────────────────────────────────
 
-    fn wire_set(&self, uuid: &str) -> Vec<(bool, String, String, String)> {
+    fn wire_set(&self, uuid: &str) -> Vec<(bool, String, String, String, bool)> {
         let Some(n) = self.neighborhood(uuid) else {
             return Vec::new();
         };
+        let row = |inp: bool, w: &Wire| {
+            (
+                inp,
+                w.key.clone(),
+                w.other.clone(),
+                w.other_key.clone(),
+                w.inverted,
+            )
+        };
         n.inputs
             .iter()
-            .map(|w| (true, w.key.clone(), w.other.clone(), w.other_key.clone()))
-            .chain(
-                n.outputs
-                    .iter()
-                    .map(|w| (false, w.key.clone(), w.other.clone(), w.other_key.clone())),
-            )
+            .map(|w| row(true, w))
+            .chain(n.outputs.iter().map(|w| row(false, w)))
             .collect()
     }
 }
@@ -1532,11 +1589,12 @@ pub fn block_changes(old: &Logic, new: &Logic, uuid: &str) -> Vec<String> {
         }
     }
     let (wa, wb) = (old.wire_set(uuid), new.wire_set(uuid));
-    let fmt = |l: &Logic, (inp, k, o, ok): &(bool, String, String, String)| {
+    let fmt = |l: &Logic, (inp, k, o, ok, inv): &(bool, String, String, String, bool)| {
+        let not = if *inv { "NOT " } else { "" };
         if *inp {
-            format!("{} ← {}.{}", k, l.label(o), ok)
+            format!("{} ← {}{}.{}", k, not, l.label(o), ok)
         } else {
-            format!("{} → {}.{}", k, l.label(o), ok)
+            format!("{} → {}{}.{}", k, not, l.label(o), ok)
         }
     };
     let added: Vec<String> = wb
@@ -1714,12 +1772,43 @@ pub fn diff_logic(a: &Logic, b: &Logic) -> Vec<DiffLine> {
             None => by_page.push((page, vec![line])),
         }
     };
+    // a block removed and added again under the same name is re-created
+    // below; its parameters are no news
+    let removed_labels: HashSet<String> = d
+        .removed
+        .iter()
+        .filter(|o| !skip(&o.block_type))
+        .map(|o| obj_label(a, o))
+        .collect();
     for o in d.added.iter().filter(|o| !skip(&o.block_type)) {
+        let text = obj_label(b, o);
+        let recreated = removed_labels.contains(&text);
         push(
             page(&o.uuid),
-            format!("+ block  {}", obj_label(b, o)),
+            format!("+ block  {}", text),
             Some(o.uuid.clone()),
         );
+        if recreated {
+            continue;
+        }
+        // what the new block is set to: its non-default parameters
+        for p in b
+            .blocks
+            .get(&o.uuid)
+            .into_iter()
+            .flat_map(|x| x.shown_params(false))
+        {
+            push(
+                page(&o.uuid),
+                format!(
+                    "+ param  {} · {}  {}",
+                    b.label(&o.uuid),
+                    p.key,
+                    param_text(&o.block_type, &p.key, &p.value)
+                ),
+                Some(o.uuid.clone()),
+            );
+        }
     }
     for o in d.removed.iter().filter(|o| !skip(&o.block_type)) {
         push(
@@ -1740,28 +1829,89 @@ pub fn diff_logic(a: &Logic, b: &Logic) -> Vec<DiffLine> {
             Some(r.uuid.clone()),
         );
     }
+    // An inverted connector reads as its inverted value (`Def=` alone
+    // would show the constant 0 the GUI stores).
+    let param_of = |l: &Logic, uuid: &str, key: &str| -> Option<Param> {
+        l.blocks
+            .get(uuid)?
+            .params
+            .iter()
+            .find(|p| p.key == key)
+            .cloned()
+    };
+    let shown = |l: &Logic, uuid: &str, key: &str, raw: &Option<String>| -> Option<String> {
+        match param_of(l, uuid, key) {
+            Some(p) if p.inverted => Some(p.value),
+            _ => raw.clone(),
+        }
+    };
+    let mut reported: HashSet<(String, String)> = HashSet::new();
     for p in d.param_changes.iter().filter(|p| !skip(&p.block_type)) {
-        let f = |v: &Option<String>| {
+        reported.insert((p.object_uuid.clone(), p.port_key.clone()));
+        let f = |v: Option<String>| {
             v.as_deref()
                 .map(|v| param_text(&p.block_type, &p.port_key, v))
                 .unwrap_or_else(|| "—".into())
         };
+        let (from, to) = (
+            f(shown(a, &p.object_uuid, &p.port_key, &p.from)),
+            f(shown(b, &p.object_uuid, &p.port_key, &p.to)),
+        );
+        if from == to {
+            continue;
+        }
         push(
             page(&p.object_uuid),
             format!(
                 "~ param  {} · {}  {} → {}",
                 label(&p.object_uuid),
                 p.port_key,
-                f(&p.from),
-                f(&p.to)
+                from,
+                to
             ),
             Some(p.object_uuid.clone()),
         );
     }
+    // the inversion flag of an unwired connector flipped (no `Def=` change)
+    for (uuid, bb) in &b.blocks {
+        let Some(ab) = a.blocks.get(uuid) else {
+            continue;
+        };
+        if skip(&bb.typ) {
+            continue;
+        }
+        let keys: BTreeSet<&str> = ab
+            .params
+            .iter()
+            .chain(bb.params.iter())
+            .filter(|p| p.inverted)
+            .map(|p| p.key.as_str())
+            .collect();
+        for k in keys {
+            if reported.contains(&(uuid.clone(), k.to_string())) {
+                continue;
+            }
+            let v = |x: &Block| {
+                x.params
+                    .iter()
+                    .find(|p| p.key == k)
+                    .map(|p| param_text(&x.typ, k, &p.value))
+                    .unwrap_or_else(|| "—".into())
+            };
+            let (from, to) = (v(ab), v(bb));
+            if from != to {
+                push(
+                    page(uuid),
+                    format!("~ param  {} · {}  {} → {}", label(uuid), k, from, to),
+                    Some(uuid.clone()),
+                );
+            }
+        }
+    }
     // wires, refs folded: re-placed inputs and ref plumbing are no change
-    let (wa, wb) = (a.folded_wires(), b.folded_wires());
+    let (wa, wb) = (a.folded_wires_inv(), b.folded_wires_inv());
     let owner = |l: &Logic, p: &str| l.port_owner.get(p).map(|(o, _)| o.clone());
-    let wire_line = |l: &Logic, (s, t): &(String, String), sign: char| {
+    let wire_line = |l: &Logic, (s, t, inv): &(String, String, bool), sign: char| {
         let (so, to) = (owner(l, s), owner(l, t));
         // grouped under the logic end of the wire
         let anchor = to
@@ -1777,7 +1927,13 @@ pub fn diff_logic(a: &Logic, b: &Logic) -> Vec<DiffLine> {
             .unwrap_or_else(|| PERIPHERY.into());
         (
             pg,
-            format!("{} wire   {} → {}", sign, l.port_label(s), l.port_label(t)),
+            format!(
+                "{} wire   {} → {}{}",
+                sign,
+                l.port_label(s),
+                if *inv { "NOT " } else { "" },
+                l.port_label(t)
+            ),
             anchor,
         )
     };
@@ -1808,7 +1964,8 @@ pub fn diff_logic(a: &Logic, b: &Logic) -> Vec<DiffLine> {
         return out;
     }
     // totals: filled from the collapsed lines, so re-created pairs count once
-    let mut tot = [0usize; 9];
+    // [9]: parameters of added blocks, shown but not counted
+    let mut tot = [0usize; 10];
     // loose blocks and wires last
     by_page.sort_by_key(|(p, _)| p.starts_with('('));
     for (page, lines) in by_page {
@@ -1873,6 +2030,8 @@ pub fn diff_logic(a: &Logic, b: &Logic) -> Vec<DiffLine> {
                 2
             } else if t.starts_with("~ param") {
                 3
+            } else if t.starts_with("+ param") {
+                9
             } else if t.starts_with("+ wire") {
                 5
             } else {
@@ -2357,6 +2516,94 @@ mod tests {
             )
         );
         Logic::parse(xml.as_bytes()).unwrap()
+    }
+
+    /// One page: `Source` (Or) drives `Gate.I1` (And), optionally through
+    /// an inverted connector; `Limit` (2Point) with an unwired `Inv`
+    /// connector, optionally inverted (the GUI's checkbox).
+    fn inv_doc(inv_wire: bool, limit: Option<bool>) -> String {
+        let inv = |on: bool| if on { " Inv=\"true\"" } else { "" };
+        let gate_i1 = format!(
+            "<Co K=\"I1\"{} U=\"{}\"><In Input=\"{}\"/></Co>",
+            inv(inv_wire),
+            uid(51),
+            uid(61)
+        );
+        let mut page = xc("Or", 60, "Source", "", &[xco("Q", 61, &[])])
+            + &xc("And", 50, "Gate", "", &[gate_i1, xco("Q", 52, &[])]);
+        if let Some(on) = limit {
+            page += &xc(
+                "2Point",
+                70,
+                "Limit",
+                "",
+                &[
+                    format!("<Co K=\"Target\" Def=\"42\" U=\"{}\"/>", uid(71)),
+                    format!("<Co K=\"Inv\"{} U=\"{}\"/>", inv(on), uid(72)),
+                    xco("Q", 73, &[]),
+                ],
+            );
+        }
+        format!(
+            "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<ControlList Version=\"1\">\r\n{}\r\n</ControlList>\r\n",
+            xc(
+                "Document",
+                1,
+                "Test",
+                "",
+                &[xc(
+                    "Program",
+                    4,
+                    "Miniserver",
+                    "",
+                    &[xc("Page", 40, "Heating", "", &[page])],
+                )],
+            )
+        )
+    }
+
+    #[test]
+    fn wiring_shows_inverted_inputs_and_parameters() {
+        let l = Logic::parse(inv_doc(true, Some(true)).as_bytes()).unwrap();
+        let n = l.neighborhood(&uid(50)).unwrap();
+        assert!(n.inputs[0].inverted, "{:?}", n.inputs);
+        let src = l.neighborhood(&uid(60)).unwrap();
+        assert!(src.outputs[0].inverted, "{:?}", src.outputs);
+        let w = l.wiring_view(&uid(70), false, None).unwrap();
+        let inv = w.params.iter().find(|p| p.key == "Inv").unwrap();
+        assert_eq!(inv.value, "1");
+        // a plain wire stays plain
+        let l = Logic::parse(inv_doc(false, None).as_bytes()).unwrap();
+        assert!(!l.neighborhood(&uid(50)).unwrap().inputs[0].inverted);
+    }
+
+    #[test]
+    fn diff_shows_inversion_and_new_block_parameters() {
+        let lines = diff_lines(
+            inv_doc(false, None).as_bytes(),
+            inv_doc(true, Some(true)).as_bytes(),
+        )
+        .unwrap();
+        for want in [
+            "+ wire   Source.Q → NOT Gate.I1",
+            "- wire   Source.Q → Gate.I1",
+            "+ param  Limit · Target  42",
+            "+ param  Limit · Inv  1",
+        ] {
+            assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
+        }
+        // parameters of a new block are shown, not counted
+        assert!(lines[0].starts_with("= 1 added · wires +1 −1"), "{lines:?}");
+        // the flag flipped on an unwired connector: a parameter change
+        let lines = diff_lines(
+            inv_doc(false, Some(false)).as_bytes(),
+            inv_doc(false, Some(true)).as_bytes(),
+        )
+        .unwrap();
+        assert!(
+            lines.iter().any(|l| l == "~ param  Limit · Inv  — → 1"),
+            "{lines:?}"
+        );
     }
 
     #[test]
