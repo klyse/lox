@@ -3085,6 +3085,7 @@ pub fn wiring_rows(app: &App, w: &WiringState) -> Vec<WRow> {
                     source: t.source,
                     via: None,
                     also: Vec::new(),
+                    inverted: false,
                 },
                 depth: t.depth,
                 cycle: t.cycle,

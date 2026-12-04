@@ -254,13 +254,14 @@ fn print_wires(title: &str, arrow: &str, wires: &[WireView], center_page: Option
     let kw = wires.iter().map(|w| w.key.len()).max().unwrap_or(0);
     let ew = wires
         .iter()
-        .map(|w| endpoint(&w.block).chars().count())
+        .map(|w| endpoint(&w.block).chars().count() + if w.inverted { 4 } else { 0 })
         .max()
         .unwrap_or(0)
         .min(48);
     for w in wires {
         let at = place(&w.block, center_page);
-        let e = endpoint(&w.block);
+        let not = if w.inverted { "NOT " } else { "" };
+        let e = format!("{}{}", not, endpoint(&w.block));
         if at.is_empty() {
             println!("  {:<kw$} {} {}", w.key, arrow, e, kw = kw);
         } else {
