@@ -41,6 +41,9 @@ Do not push until all four pass.
 
 ## Releases
 
+**This fork (klyse/lox) does not release automatically.** `auto-release.yml` is removed, so a push to main only
+runs CI. `release.yml` still runs for a pushed `vX.Y.Z` tag or by hand. The rest of this section describes upstream.
+
 Every push to main that passes CI is released by `.github/workflows/auto-release.yml`. It bumps the version, writes
 the changelog entries into CHANGELOG.md, commits and tags `Release vX.Y.Z`. Then `release.yml` builds the binaries,
 the Docker image and the Homebrew formula.
