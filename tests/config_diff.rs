@@ -192,31 +192,60 @@ fn layout_only_change_opens_nothing() {
 }
 
 #[test]
-fn a_browser_that_fails_is_an_error() {
+fn a_browser_that_fails_still_shows_the_diff() {
     let home = tempfile::tempdir().unwrap();
     let out = diff(&home, &["before.Loxone", "after.Loxone"])
         .output()
         .unwrap();
-    assert!(
-        !out.status.success(),
-        "lox ignored a browser that is not there"
+    assert!(out.status.success(), "a missing browser is not the end");
+    let (o, e) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
     );
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains(NO_BROWSER), "{err}");
+    assert!(e.contains("Could not open the browser"), "{e}");
+    assert!(e.contains(NO_BROWSER), "{e}");
+    assert!(o.contains("now only if also: NOT Übertemperatur"), "{o}");
 }
 
-/// The page the browser gets, caught by a `$BROWSER` script.
+#[test]
+fn a_pipe_gets_the_text_without_asking_for_a_browser() {
+    let home = tempfile::tempdir().unwrap();
+    // no $BROWSER and stdout is a pipe: nobody is there to look at a page
+    let out = diff(&home, &["before.Loxone", "after.Loxone"])
+        .env_remove("BROWSER")
+        .output()
+        .unwrap();
+    let (o, e) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(out.status.success(), "{e}");
+    assert!(o.contains("What it does"), "{o}");
+    assert!(!e.contains("opened"), "{e}");
+}
+
+/// A `$BROWSER` script that keeps the page it is given as its last argument.
 #[cfg(unix)]
-fn page(home: &tempfile::TempDir, old: &str, new: &str) -> (String, String) {
+fn catcher(home: &tempfile::TempDir) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let caught = home.path().join("caught.html");
     let script = home.path().join("browser.sh");
     std::fs::write(
         &script,
-        format!("#!/bin/sh\ncp \"$1\" '{}'\n", caught.display()),
+        format!(
+            "#!/bin/sh\nfor last; do :; done\ncp \"$last\" '{}'\n",
+            caught.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (script, caught)
+}
+
+/// The page the browser gets, caught by a `$BROWSER` script.
+#[cfg(unix)]
+fn page(home: &tempfile::TempDir, old: &str, new: &str) -> (String, String) {
+    let (script, caught) = catcher(home);
     let out = diff(home, &[old, new])
         .env("BROWSER", &script)
         .output()
@@ -289,7 +318,43 @@ fn browser_gets_the_drawn_pages_and_the_stories() {
         assert!(html.contains(said), "the page does not say {said:?}");
     }
     assert!(html.contains("Hysteresis"), "the setting change is missing");
+    // every input drawn as a circuit before and after: 5 inputs, both sides
+    assert_eq!(count("<svg class=\"dg\""), 10);
+    // NOT bubbles: Übertemperatur into the pump, Regen before and the
+    // weather lock after into the irrigation release
+    assert_eq!(count("class=\"dneg\""), 3);
+    assert!(
+        html.contains("class=\"dn gate add\""),
+        "new gates drawn green"
+    );
+    assert!(html.contains(">MUX</text>"), "the multiplexer is drawn");
+    assert!(
+        html.contains("class=\"dn box del\""),
+        "the removed monoflop is drawn red"
+    );
+    assert!(html.contains("<p class=\"sum\">now only if also: NOT Übertemperatur</p>"));
     check_script(&html);
+}
+
+#[cfg(unix)]
+#[test]
+fn browser_variable_takes_a_list_and_arguments() {
+    let home = tempfile::tempdir().unwrap();
+    let (script, caught) = catcher(&home);
+    // the first browser is missing, the second takes a flag and %s
+    let list = format!("{NO_BROWSER}:{} --new-window %s", script.display());
+    let out = diff(&home, &["before.Loxone", "after.Loxone"])
+        .env("BROWSER", list)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty(), "the page opened, so no text");
+    let html = std::fs::read_to_string(caught).expect("the second browser got the page");
+    assert!(html.starts_with("<!doctype html>"));
 }
 
 #[cfg(unix)]

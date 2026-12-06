@@ -1,15 +1,17 @@
-//! `lox config diff --html`: the explained diff as one self-contained page.
+//! `lox config diff`: the explained diff as one self-contained page.
 //!
-//! Left, the stories with their before/after formulas. Right, every logic
-//! page the change touches, drawn at the real block positions: added blocks
-//! and wires green, removed ones red and dashed at their old place, blocks
-//! with changed settings amber, the rest faded. Clicking a story lights up
-//! its blocks and wires and zooms to them; the drawing pans and zooms.
+//! "What changed": a card per story, each input it touches drawn before and
+//! after as a small circuit (`story_svg`), with the change in one line.
+//! "On the pages": every logic page the change touches, drawn at the real
+//! block positions: added blocks and wires green, removed ones red and
+//! dashed, blocks with changed settings amber. Picking a story lights up its
+//! blocks and wires and zooms to them; the drawing pans and zooms.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use super::story::{Explained, render};
+use super::story_svg;
 use super::{DiffLine, Logic, param_text};
 
 fn esc(s: &str) -> String {
@@ -208,10 +210,13 @@ pub fn html(
                 pos.insert((std::ptr::eq(*l, a), p), xy);
             }
         }
-        // anchors of blocks kept from the old side, for removed wires
+        // removed wires into kept blocks end where the block is drawn now;
+        // only a connector the new side lost keeps its old place
         for u in a.blocks.keys().filter(|u| b.blocks.contains_key(*u)) {
-            for (p, xy) in anchors(a, u, &ins, &outs) {
-                pos.entry((true, p)).or_insert(xy);
+            for l in [b, a] {
+                for (p, xy) in anchors(l, u, &ins, &outs) {
+                    pos.entry((true, p)).or_insert(xy);
+                }
             }
         }
         let (mut minx, mut miny, mut maxx, mut maxy) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
@@ -289,8 +294,8 @@ pub fn html(
                     .map(|n| n.to_string())
                     .collect::<Vec<_>>()
                     .join(" "),
-                ends.first().map(|s| s.as_str()).unwrap_or(""),
-                ends.get(1).map(|s| s.as_str()).unwrap_or(""),
+                esc(ends.first().map(|s| s.as_str()).unwrap_or("")),
+                esc(ends.get(1).map(|s| s.as_str()).unwrap_or("")),
                 esc(&tip)
             );
             if w.inv {
@@ -338,13 +343,14 @@ pub fn html(
             let (w, h) = (x2 - x1, (y2 - y1).max(160));
             let _ = write!(
                 svgs,
-                r#"<g class="b {} {}" data-s="{}" data-u="{u}"><title>{}</title><rect x="{x1}" y="{y1}" width="{w}" height="{h}" rx="40"/>"#,
+                r#"<g class="b {} {}" data-s="{}" data-u="{}"><title>{}</title><rect x="{x1}" y="{y1}" width="{w}" height="{h}" rx="40"/>"#,
                 s.class(),
                 if bl.is_ref() { "ref" } else { "fn" },
                 st.iter()
                     .map(|n| n.to_string())
                     .collect::<Vec<_>>()
                     .join(" "),
+                esc(u),
                 esc(&tip)
             );
             let fs = if h < 300 { 120 } else { 150 };
@@ -382,18 +388,14 @@ pub fn html(
         svgs.push_str("</g></svg></section>");
     }
 
-    // sidebar
-    let mut side = String::new();
+    // the stories, each input drawn before and after
+    let mut cards = String::new();
     let summary = lines
         .first()
         .map(|l| l.text.trim_start_matches("= ").to_string())
         .unwrap_or_default();
+    let mut picker = String::new();
     for s in &x.stories {
-        let _ = write!(
-            side,
-            r#"<article class="story" data-n="{}"><h3><span class="n">{}</span> "#,
-            s.number, s.number
-        );
         let names: Vec<String> = s
             .adds
             .iter()
@@ -404,67 +406,88 @@ pub fn html(
                     .map(|t| format!(r#"<span class="tag del">✖ {}</span>"#, esc(t))),
             )
             .collect();
-        side.push_str(&names.join(" "));
-        side.push_str("</h3>");
+        let _ = write!(
+            picker,
+            r#"<button class="pick" data-n="{n}"><span class="n">{n}</span>{}</button>"#,
+            names.join(" "),
+            n = s.number
+        );
+        let _ = write!(
+            cards,
+            r#"<article class="story" id="story-{n}" data-n="{n}"><header><span class="n">{n}</span><div class="tags">{}</div><button class="goto" data-n="{n}">Show on the page →</button></header>"#,
+            names.join(" "),
+            n = s.number
+        );
         for e in &s.effects {
             let _ = write!(
-                side,
-                r#"<div class="effect"><div class="target">▸ {}"#,
+                cards,
+                r#"<section class="effect"><h3><span class="arrow">▸</span> {}"#,
                 esc(&e.target)
             );
             if let Some(p) = &e.page {
-                let _ = write!(side, r#" <span class="pg">{}</span>"#, esc(p));
+                let _ = write!(cards, r#" <span class="pg">{}</span>"#, esc(p));
             }
-            side.push_str("</div>");
+            cards.push_str("</h3>");
             if let Some(h) = &e.summary {
-                let _ = write!(side, r#"<div class="sum">⇒ {}</div>"#, esc(h));
+                let _ = write!(cards, r#"<p class="sum">{}</p>"#, esc(h));
             }
-            for (name, ex, mark, class) in [
-                ("before", &e.before, "✖", "bf"),
-                ("after", &e.after, "✚", "af"),
+            cards.push_str(r#"<div class="ba">"#);
+            for (label, ex, mark, side, class) in [
+                ("Before", &e.before, "✖", story_svg::Side::Before, "bf"),
+                ("After", &e.after, "✚", story_svg::Side::After, "af"),
             ] {
-                let label = match (&e.before, &e.after, name) {
-                    (None, _, "before") | (_, None, "after") => continue,
-                    (None, _, _) => "new",
-                    (_, None, _) => "gone",
-                    _ => name,
+                let label = match (ex, &e.before, &e.after) {
+                    (None, None, _) => "Before: not wired",
+                    (None, _, None) => "After: not wired",
+                    _ => label,
                 };
-                if let Some(ex) = ex {
-                    let _ = write!(
-                        side,
-                        r#"<div class="side {class}"><span class="lbl">{label}</span><pre>{}</pre></div>"#,
-                        esc(&render(ex, mark, s.number).join("\n"))
-                    );
+                let _ = write!(
+                    cards,
+                    r#"<figure class="{class}"><figcaption>{label}</figcaption>"#
+                );
+                match ex {
+                    Some(ex) => {
+                        cards.push_str(&story_svg::diagram(ex, &e.target, side, s.number));
+                        let _ = write!(
+                            cards,
+                            r#"<pre class="formula">{}</pre>"#,
+                            esc(&render(ex, mark, s.number).join("\n"))
+                        );
+                    }
+                    None => cards.push_str(r#"<div class="empty">—</div>"#),
                 }
+                cards.push_str("</figure>");
             }
-            side.push_str("</div>");
+            cards.push_str("</div></section>");
         }
-        side.push_str("</article>");
+        cards.push_str("</article>");
     }
     if !x.settings.is_empty() {
-        side.push_str(r#"<article class="settings"><h3>Settings</h3><ul>"#);
+        cards.push_str(r#"<article class="settings"><header><b>Settings</b></header><ul>"#);
         for s in &x.settings {
-            let _ = write!(side, "<li>{}</li>", esc(s));
+            let _ = write!(cards, "<li>{}</li>", esc(s));
         }
-        side.push_str("</ul></article>");
+        cards.push_str("</ul></article>");
     }
-    side.push_str(r#"<details><summary>All changes</summary><pre class="details">"#);
+    cards.push_str(r#"<details class="all"><summary>Every change, page by page</summary><pre class="details">"#);
     for l in lines.iter().skip(1) {
         let t = l
             .text
             .strip_prefix("# ")
             .map(|p| format!("\n{p}"))
             .unwrap_or_else(|| format!("  {}", l.text));
-        side.push_str(&esc(&t));
-        side.push('\n');
+        cards.push_str(&esc(&t));
+        cards.push('\n');
     }
-    side.push_str("</pre></details>");
+    cards.push_str("</pre></details>");
 
     format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Logic diff · {title}</title><style>{CSS}</style></head><body>
-<header><div><b>Logic diff</b> <span class="files">{old} → {new}</span></div><div class="sum-line">{summary}</div>
-<div class="legend"><span class="k add">added</span><span class="k del">removed</span><span class="k chg">settings changed</span><span class="k same">unchanged</span><span class="k inv">inverted input</span><button id="all">Whole page</button><button id="fade">Fade unchanged</button></div></header>
-<main><aside>{side}</aside><div id="pages">{svgs}</div></main><script>{JS}</script></body></html>"#,
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Logic diff · {title}</title><style>{CSS}</style></head><body>
+<header class="top"><div class="ttl"><b>Logic diff</b><span class="files">{old} → {new}</span></div><div class="sum-line">{summary}</div>
+<nav><button class="tab on" data-tab="stories">What changed</button><button class="tab" data-tab="pages">On the pages</button></nav></header>
+<main id="stories" class="view on"><div class="cards">{cards}</div></main>
+<main id="pages-view" class="view"><aside class="picker"><div class="legend"><span class="k add">added</span><span class="k del">removed</span><span class="k chg">settings changed</span><span class="k same">unchanged</span><span class="k inv">inverted input</span></div><div class="row"><button id="all">Whole page</button><button id="fade">Fade unchanged</button></div>{picker}</aside><div id="pages">{svgs}</div></main>
+<script>{JS}</script></body></html>"#,
         title = esc(new),
         old = esc(old),
         new = esc(new),
@@ -473,35 +496,62 @@ pub fn html(
 }
 
 const CSS: &str = r#"
-:root{--add:#2f9e44;--add-bg:#d3f9d8;--del:#e03131;--del-bg:#ffe3e3;--chg:#f08c00;--chg-bg:#fff3bf;--ink:#1c2430;--mute:#8a94a6;--line:#c5ccd6;--bg:#f6f7f9}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);height:100vh;display:flex;flex-direction:column}
-header{padding:10px 18px;background:#fff;border-bottom:1px solid #e3e6eb;display:flex;gap:24px;align-items:center;flex-wrap:wrap}
-header .files{color:var(--mute);margin-left:6px}.sum-line{font-weight:600}
-.legend{margin-left:auto;display:flex;gap:10px;align-items:center}.k{display:inline-flex;align-items:center;gap:6px;color:var(--mute);font-size:12px}
+:root{--add:#2b8a3e;--add-bg:#e6f6ea;--del:#c92a2a;--del-bg:#fdecec;--chg:#e67700;--chg-bg:#fff4d6;--ink:#1d2433;--mute:#7b8494;--line:#c9d0da;--bg:#f3f4f7;--card:#fff;--soft:#f8f9fb;--sig:#eef1f5;--accent:#3b5bdb;--accent-bg:#edf2ff;--edge:#8f98a8}
+@media (prefers-color-scheme:dark){:root{--add:#69db7c;--add-bg:#1f3326;--del:#ff8787;--del-bg:#3b2224;--chg:#ffc078;--chg-bg:#3a2e1a;--ink:#e6e9ef;--mute:#9aa3b2;--line:#3a4150;--bg:#14171d;--card:#1c2028;--soft:#232833;--sig:#2a303c;--accent:#91a7ff;--accent-bg:#252c46;--edge:#7d8696}}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;color:var(--ink);background:var(--bg);display:flex;flex-direction:column}
+header.top{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:12px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.ttl b{font-size:16px}.files{color:var(--mute);margin-left:10px}.sum-line{font-weight:600}
+nav{margin-left:auto;display:flex;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:3px}
+button{font:inherit;font-size:13px;color:var(--ink);padding:5px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+nav .tab{border:0;background:none;color:var(--mute)}nav .tab.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+.view{display:none;flex:1;min-height:0}.view.on{display:flex}
+#stories{overflow:auto}.cards{width:100%;max-width:1280px;margin:0 auto;padding:24px;display:flex;flex-direction:column;gap:18px}
+.story,.settings{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.story>header,.settings>header{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}.goto{margin-left:auto;white-space:nowrap}
+.n{display:inline-grid;place-items:center;min-width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--card);font-weight:700;font-size:13px}
+.tag{font-weight:600;font-size:12px;padding:2px 9px;border-radius:12px}.tag.add{background:var(--add-bg);color:var(--add)}.tag.del{background:var(--del-bg);color:var(--del)}
+.effect{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.effect h3{margin:0;font-size:15px}.arrow{color:var(--mute)}.pg{font-weight:400;font-size:12px;color:var(--mute);margin-left:6px}
+.sum{display:inline-block;margin:8px 0 2px;padding:5px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent);font-weight:600}
+.sum:before{content:"⇒ "}
+.ba{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}
+figure{margin:0;flex:1 1 auto;min-width:280px;max-width:100%;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 14px 12px;overflow-x:auto}
+figcaption{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}.bf figcaption{color:var(--del)}.af figcaption{color:var(--add)}
+.empty{color:var(--mute);padding:12px 0}
+svg.dg{display:block;height:auto;font-family:inherit}
+.dn rect,.dn path{fill:var(--card);stroke:var(--edge);stroke-width:1.2}
+.dn text{fill:var(--ink)}.dn.sig rect{fill:var(--sig);stroke:transparent}.dn.none rect{fill:none;stroke-dasharray:3 3}.dn.none text{fill:var(--mute);font-style:italic}
+.dn.target rect{fill:var(--ink);stroke:none}.dn.target text{fill:var(--card);font-weight:700}
+.dn.add rect,.dn.add path{fill:var(--add-bg);stroke:var(--add);stroke-width:2}.dn.del rect,.dn.del path{fill:var(--del-bg);stroke:var(--del);stroke-width:2;stroke-dasharray:5 3}
+.dn.ref rect{stroke-dasharray:4 3;fill:none}.dn.ref.add text{fill:var(--add)}.dn.ref.del text{fill:var(--del)}
+.dn.wired rect{fill:var(--soft);stroke-dasharray:2 2}
+.gate .sym{font-weight:800;font-size:16px;text-anchor:middle}.gate .sym.small{font-size:10px;letter-spacing:.05em}
+.box .ty{fill:var(--mute);font-size:12px}.box .pa{font-size:12px}
+.dcap{font-size:12px;font-weight:700;fill:var(--mute);paint-order:stroke;stroke:var(--soft);stroke-width:5px;stroke-linejoin:round}.dcap.add{fill:var(--add)}.dcap.del{fill:var(--del)}
+.de{fill:none;stroke:var(--edge);stroke-width:1.6}.dneg{fill:var(--card);stroke:var(--ink);stroke-width:1.6}
+.dpin{font-size:10px;font-weight:700;fill:var(--mute)}
+pre{margin:0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;overflow-x:auto}
+.formula{display:none;margin-top:10px;color:var(--mute)}body.formulas .formula{display:block}
+.settings ul{margin:6px 0 0;padding-left:20px}.all{margin:0 4px}.all summary{cursor:pointer;color:var(--mute)}.details{margin-top:8px;color:var(--mute)}
+#pages-view .picker{width:290px;flex:none;overflow:auto;padding:16px;border-right:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;gap:8px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 12px}.k{display:inline-flex;align-items:center;gap:6px;color:var(--mute);font-size:12px}
 .k:before{content:"";width:14px;height:10px;border-radius:3px;border:2px solid}.k.add:before{border-color:var(--add);background:var(--add-bg)}.k.del:before{border-color:var(--del);background:var(--del-bg);border-style:dashed}
-.k.chg:before{border-color:var(--chg);background:var(--chg-bg)}.k.same:before{border-color:var(--line);background:#fff}.k.inv:before{border-radius:50%;width:10px;border-color:var(--ink);background:#fff}
-button{font:inherit;font-size:12px;padding:4px 10px;border:1px solid #d0d5dd;border-radius:6px;background:#fff;cursor:pointer}button.on{background:var(--ink);color:#fff}
-main{flex:1;display:flex;min-height:0}aside{width:min(560px,42vw);overflow:auto;padding:14px 16px;border-right:1px solid #e3e6eb;background:#fff}
-#pages{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
-.page{background:#fff;border:1px solid #e3e6eb;border-radius:10px;display:flex;flex-direction:column;min-height:78vh}.page h2{font-size:14px;margin:0;padding:8px 12px;border-bottom:1px solid #eef0f3}
+.k.chg:before{border-color:var(--chg);background:var(--chg-bg)}.k.same:before{border-color:var(--line);background:var(--card)}.k.inv:before{border-radius:50%;width:10px;border-color:var(--ink);background:var(--card)}
+.row{display:flex;gap:6px;margin:4px 0 6px}.row button.on{background:var(--ink);color:var(--card)}
+.pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px;text-align:left;padding:8px 10px}.pick.sel{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink) inset}
+#pages{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+.page{background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:80vh}.page h2{font-size:14px;margin:0;padding:9px 14px;border-bottom:1px solid var(--line)}
 .canvas{flex:1;width:100%;cursor:grab;user-select:none}.canvas:active{cursor:grabbing}
-.story{border:1px solid #e3e6eb;border-radius:10px;padding:10px 12px;margin-bottom:12px;cursor:pointer;transition:box-shadow .15s,border-color .15s}
-.story:hover{border-color:#b8c0cc}.story.sel{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink) inset}
-.story h3{margin:0 0 6px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font-size:12px}
-.tag{font-weight:500;font-size:12px;padding:1px 7px;border-radius:10px}.tag.add{background:var(--add-bg);color:#2b8a3e}.tag.del{background:var(--del-bg);color:#c92a2a}
-.effect{margin:8px 0 4px}.target{font-weight:600}.pg{font-weight:400;color:var(--mute);font-size:12px}.sum{margin:2px 0 4px 14px;color:#364fc7}
-.side{display:flex;gap:8px;margin-left:14px}.lbl{width:48px;flex:none;font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding-top:3px}
-.bf .lbl{color:var(--del)}.af .lbl{color:var(--add)}pre{margin:0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;overflow-x:auto}
-.bf pre{color:#7a3a3a}.settings ul{margin:4px 0;padding-left:18px}.details{color:#444;max-height:40vh;overflow:auto}details{margin-top:8px}summary{cursor:pointer;color:var(--mute)}
 .w path,.w .inv,.b rect{vector-effect:non-scaling-stroke}
 .w path{fill:none;stroke:var(--line);stroke-width:1px}.w.add path{stroke:var(--add);stroke-width:2.5px}.w.del path{stroke:var(--del);stroke-width:2px;stroke-dasharray:6 4}.w.chg path{stroke:var(--chg);stroke-width:2.5px}
-.w .inv{fill:#fff;stroke:var(--ink);stroke-width:1.5px}
-.w:hover path{stroke-width:4px}
-.b rect{fill:#fff;stroke:#9aa5b5;stroke-width:1px}.b.ref rect{fill:#f1f3f5}.b text{fill:var(--ink);font-family:-apple-system,BlinkMacSystemFont,sans-serif;pointer-events:none}.b .ty{fill:var(--mute)}.b .pa{fill:#495057}
-.b.add rect{fill:var(--add-bg);stroke:var(--add);stroke-width:2.5px}.b.del rect{fill:var(--del-bg);stroke:var(--del);stroke-width:2px;stroke-dasharray:6 4}.b.del text{fill:#c92a2a;text-decoration:line-through}.b.chg rect{fill:var(--chg-bg);stroke:var(--chg);stroke-width:2.5px}
+.w .inv{fill:var(--card);stroke:var(--ink);stroke-width:1.5px}.w:hover path{stroke-width:4px}
+.b rect{fill:var(--card);stroke:var(--edge);stroke-width:1px}.b.ref rect{fill:var(--soft)}.b text{fill:var(--ink);pointer-events:none}.b .ty{fill:var(--mute)}.b .pa{fill:var(--mute)}
+.b.add rect{fill:var(--add-bg);stroke:var(--add);stroke-width:2.5px}.b.del rect{fill:var(--del-bg);stroke:var(--del);stroke-width:2px;stroke-dasharray:6 4}.b.del text{fill:var(--del);text-decoration:line-through}.b.chg rect{fill:var(--chg-bg);stroke:var(--chg);stroke-width:2.5px}
 body.fade .b.same,body.fade .w.same{opacity:.25}
-svg.focus .b,svg.focus .w{opacity:.12;transition:opacity .2s}svg.focus .hi{opacity:1}svg.focus .b.hi rect{filter:drop-shadow(0 0 60px rgba(0,0,0,.25))}
-.story .n{transition:transform .15s}.story.sel .n{transform:scale(1.15)}
+svg.focus .b,svg.focus .w{opacity:.12;transition:opacity .2s}svg.focus .hi{opacity:1}
+.story:target{box-shadow:0 0 0 2px var(--accent)}
 "#;
 
 const JS: &str = r#"
@@ -510,9 +560,15 @@ const vb=s=>s.getAttribute('viewBox').split(' ').map(Number);
 const setVb=(s,v)=>s.setAttribute('viewBox',v.map(n=>Math.round(n)).join(' '));
 function fit(s,els){if(!els.length)return false;let x1=1e12,y1=1e12,x2=-1e12,y2=-1e12;
  for(const e of els){const b=e.getBBox();x1=Math.min(x1,b.x);y1=Math.min(y1,b.y);x2=Math.max(x2,b.x+b.width);y2=Math.max(y2,b.y+b.height);}
- const p=Math.max(800,(x2-x1)*.08);setVb(s,[x1-p,y1-p,x2-x1+2*p,y2-y1+2*p]);return true;}
+ const p=Math.max(500,(x2-x1)*.06);setVb(s,[x1-p,y1-p,x2-x1+2*p,y2-y1+2*p]);return true;}
+const changed=s=>[...s.querySelectorAll('.b:not(.same),.w:not(.same)')];
+let fitted=false;
+function show(tab){document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.tab===tab));
+ document.getElementById('stories').classList.toggle('on',tab==='stories');
+ document.getElementById('pages-view').classList.toggle('on',tab==='pages');
+ if(tab==='pages'&&!fitted){fitted=true;for(const s of svgs)fit(s,changed(s));}}
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>show(t.dataset.tab)));
 for(const s of svgs){
- fit(s,[...s.querySelectorAll('.b:not(.same),.w:not(.same)')]);
  s.addEventListener('wheel',ev=>{ev.preventDefault();const [x,y,w,h]=vb(s);const r=s.getBoundingClientRect();
   const f=Math.exp(ev.deltaY*0.0015);const px=x+(ev.clientX-r.left)/r.width*w,py=y+(ev.clientY-r.top)/r.height*h;
   setVb(s,[px-(px-x)*f,py-(py-y)*f,w*f,h*f]);},{passive:false});
@@ -520,20 +576,20 @@ for(const s of svgs){
  s.addEventListener('pointermove',ev=>{if(!drag)return;const r=s.getBoundingClientRect();const [x,y,w,h]=drag.v;
   setVb(s,[x-(ev.clientX-drag.x)/r.width*w,y-(ev.clientY-drag.y)/r.height*h,w,h]);});
  s.addEventListener('pointerup',()=>drag=null);}
-document.getElementById('all').onclick=()=>{for(const s of svgs){s.classList.remove('focus');s.querySelectorAll('.hi').forEach(e=>e.classList.remove('hi'));setVb(s,s.dataset.full.split(' ').map(Number));}
- document.querySelectorAll('.story.sel').forEach(e=>e.classList.remove('sel'));};
-document.getElementById('fade').onclick=ev=>{document.body.classList.toggle('fade');ev.target.classList.toggle('on');};
-document.querySelectorAll('.story').forEach(a=>a.onclick=()=>{const n=a.dataset.n,was=a.classList.contains('sel');
- history.replaceState(null,'',was?'#':'#story-'+n);
- document.querySelectorAll('.story.sel').forEach(e=>e.classList.remove('sel'));
- for(const s of svgs){s.querySelectorAll('.hi').forEach(e=>e.classList.remove('hi'));s.classList.remove('focus');}
- if(was){for(const s of svgs)fit(s,[...s.querySelectorAll('.b:not(.same),.w:not(.same)')]);return;}
- a.classList.add('sel');let first=null;
+function clear(){document.querySelectorAll('.pick.sel').forEach(e=>e.classList.remove('sel'));
+ for(const s of svgs){s.querySelectorAll('.hi').forEach(e=>e.classList.remove('hi'));s.classList.remove('focus');}}
+document.getElementById('all').addEventListener('click',()=>{clear();for(const s of svgs)setVb(s,s.dataset.full.split(' ').map(Number));});
+document.getElementById('fade').addEventListener('click',ev=>{document.body.classList.toggle('fade');ev.target.classList.toggle('on');});
+function focus(n){const p=document.querySelector('.pick[data-n="'+n+'"]');const was=p&&p.classList.contains('sel');clear();
+ if(was){for(const s of svgs)fit(s,changed(s));return;}
+ if(p)p.classList.add('sel');let first=null;
  for(const s of svgs){const els=[...s.querySelectorAll('[data-s]')].filter(e=>e.dataset.s.split(' ').includes(n));
   if(!els.length)continue;s.classList.add('focus');els.forEach(e=>e.classList.add('hi'));
   const ends=new Set();els.filter(e=>e.classList.contains('w')).forEach(w=>{ends.add(w.dataset.a);ends.add(w.dataset.z);});
   s.querySelectorAll('.b').forEach(b=>{if(ends.has(b.dataset.u))b.classList.add('hi');});
   fit(s,[...s.querySelectorAll('.b.hi')]);first=first||s;}
- if(first)first.closest('.page').scrollIntoView({behavior:'smooth',block:'start'});});
-const m=location.hash.match(/^#story-(\d+)$/);if(m){const a=document.querySelector('.story[data-n="'+m[1]+'"]');if(a){a.click();a.scrollIntoView({block:'start'});}}
+ if(first)first.closest('.page').scrollIntoView({behavior:'smooth',block:'start'});}
+document.querySelectorAll('.pick').forEach(p=>p.addEventListener('click',()=>focus(p.dataset.n)));
+document.querySelectorAll('.goto').forEach(g=>g.addEventListener('click',()=>{show('pages');clear();focus(g.dataset.n);}));
+document.addEventListener('keydown',ev=>{if(ev.key==='f'&&!ev.metaKey&&!ev.ctrlKey)document.body.classList.toggle('formulas');});
 "#;

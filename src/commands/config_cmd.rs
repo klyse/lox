@@ -633,7 +633,8 @@ pub(crate) enum ConfigCmd {
     /// Opens a page that draws every changed logic page with what was added,
     /// removed and changed, and tells what the change does: each input whose
     /// signal changed, as a formula before and after. `--text` prints the
-    /// same in the terminal instead. `$BROWSER` picks the browser.
+    /// same in the terminal instead; so does a pipe, a script or a session
+    /// without a display. `$BROWSER` picks the browser.
     ///
     /// OLD and NEW are config files (ZIP or .Loxone) or snapshots of the config
     /// repo: a commit (`abc1234`, `HEAD~1`), a version (`v273`) or a save date

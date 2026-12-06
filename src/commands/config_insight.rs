@@ -105,14 +105,22 @@ pub fn cmd_diff(
             "explained": story,
         }));
     }
-    if !text && !lines.is_empty() {
+    if !text && !lines.is_empty() && wants_browser() {
         let page = logic::story_html::html(&la, &lb, &story, &lines, &a.label, &b.label);
         let path = write_new_temp(page.as_bytes())?;
-        open_in_browser(&path)?;
-        if !ctx.quiet {
-            eprintln!("{} → {}: opened {}", a.label, b.label, path.display());
+        match open_in_browser(&path) {
+            Ok(()) => {
+                if !ctx.quiet {
+                    eprintln!("{} → {}: opened {}", a.label, b.label, path.display());
+                }
+                return Ok(());
+            }
+            // no browser: the text says the same, so show it rather than nothing
+            Err(e) => eprintln!(
+                "Could not open the browser ({e:#}); the page is {}. The diff as text:\n",
+                path.display()
+            ),
         }
-        return Ok(());
     }
     if !ctx.quiet {
         println!("{} → {}\n", a.label, b.label);
@@ -130,17 +138,56 @@ pub fn cmd_diff(
     Ok(())
 }
 
+/// The browser opens when someone is at the terminal to see it, or when
+/// `$BROWSER` says which one to use. Pipes, scripts, CI and SSH sessions
+/// without a display get the text.
+fn wants_browser() -> bool {
+    use std::io::IsTerminal;
+    if browser_var().is_some() {
+        return true;
+    }
+    let display = cfg!(any(target_os = "macos", windows))
+        || ["DISPLAY", "WAYLAND_DISPLAY"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()));
+    display && std::io::stdout().is_terminal()
+}
+
+fn browser_var() -> Option<String> {
+    std::env::var("BROWSER")
+        .ok()
+        .filter(|b| !b.trim().is_empty())
+}
+
 /// Write a page to a new file in the temp directory. Each run gets its own
-/// file, so runs at the same moment never open each other's page.
+/// file, so runs at the same moment never open each other's page. Pages
+/// older than a day are removed on the way.
 fn write_new_temp(page: &[u8]) -> Result<std::path::PathBuf> {
     use std::io::Write;
+    let dir = std::env::temp_dir();
+    let day = std::time::Duration::from_secs(24 * 3600);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > day);
+            if old && name.starts_with("lox-diff-") && name.ends_with(".html") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or_default();
     let pid = std::process::id();
     for n in 0.. {
-        let path = std::env::temp_dir().join(format!("lox-diff-{stamp}-{pid}-{n}.html"));
+        let path = dir.join(format!("lox-diff-{stamp}-{pid}-{n}.html"));
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -158,24 +205,54 @@ fn write_new_temp(page: &[u8]) -> Result<std::path::PathBuf> {
     unreachable!("an unbounded range ends")
 }
 
-/// Open a file in the browser: `$BROWSER` when set, else the system's
-/// default app for HTML.
+/// Open a file in the browser. `$BROWSER` is a list of commands separated
+/// like `PATH` (`:`, `;` on Windows), tried in turn; `%s` in a command
+/// stands for the file, else the file is added at the end. Without it, the
+/// system's default app for HTML opens it.
 fn open_in_browser(path: &Path) -> Result<()> {
-    let browser = std::env::var("BROWSER")
-        .ok()
-        .filter(|b| !b.trim().is_empty());
-    let opener = match &browser {
-        Some(b) => b.as_str(),
-        None if cfg!(target_os = "macos") => "open",
-        None if cfg!(windows) => "explorer",
-        None => "xdg-open",
+    let file = path.to_string_lossy().into_owned();
+    let Some(list) = browser_var() else {
+        if cfg!(windows) {
+            // explorer exits with 1 even when it opened the file
+            std::process::Command::new("explorer")
+                .arg(path)
+                .spawn()
+                .context("Cannot start explorer")?;
+            return Ok(());
+        }
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        return run_opener(opener, &[file]);
     };
-    let status = std::process::Command::new(opener)
-        .arg(path)
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let mut last = None;
+    for entry in list.split(sep).map(str::trim).filter(|e| !e.is_empty()) {
+        let mut words = entry.split_whitespace();
+        let Some(program) = words.next() else {
+            continue;
+        };
+        let mut args: Vec<String> = words.map(|w| w.replace("%s", &file)).collect();
+        if !entry.contains("%s") {
+            args.push(file.clone());
+        }
+        match run_opener(program, &args) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("$BROWSER names no command")))
+}
+
+fn run_opener(program: &str, args: &[String]) -> Result<()> {
+    let status = std::process::Command::new(program)
+        .args(args)
         .status()
-        .with_context(|| format!("Cannot open {} with {opener}", path.display()))?;
+        .with_context(|| format!("Cannot start {program}"))?;
     if !status.success() {
-        bail!("{opener} could not open {} ({status})", path.display());
+        bail!("{program} could not open the page ({status})");
     }
     Ok(())
 }

@@ -16,6 +16,7 @@ use serde::Serialize;
 
 pub mod story;
 pub mod story_html;
+pub mod story_svg;
 pub use story::explain;
 
 /// A parameter: an unwired connector with a constant (`Def=`) value.

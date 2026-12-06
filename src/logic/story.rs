@@ -200,12 +200,19 @@ impl Side<'_> {
         let b = &self.l.blocks[uuid];
         let ports = self.l.ports.get(uuid).cloned().unwrap_or_default();
         let wired: Vec<(String, String)> = ports
-            .into_iter()
+            .iter()
             .filter(|(_, p)| self.inc.contains_key(p))
+            .cloned()
             .collect();
         let tag = self.tag(uuid);
         if let Some((_, op)) = GATES.iter().find(|(t, _)| *t == b.typ) {
-            let of = wired.iter().map(|(_, p)| self.input(p, ctx)).collect();
+            let mut of: Vec<Expr> = wired.iter().map(|(_, p)| self.input(p, ctx)).collect();
+            // an unwired inverted input is a constant 1: it decides an OR
+            for (_, p) in &ports {
+                if !self.inc.contains_key(p) && self.l.inverted.contains(p) {
+                    of.push(Expr::Leaf { label: "1".into() });
+                }
+            }
             return Expr::Op {
                 op: (*op).into(),
                 block: Some(tag),
@@ -1013,6 +1020,42 @@ mod tests {
         );
         assert!(h.contains("class=\"w del\""), "removed wire not drawn");
         assert!(h.contains("class=\"inv\""), "inverted input not marked");
+    }
+
+    #[test]
+    fn an_unwired_inverted_input_is_a_constant_one() {
+        let (a, _) = pair();
+        // a new OR with one wired input and one inverted, unwired input:
+        // always on, which the formula has to show
+        let b = doc(c("Or", 10, "Demand", &[co("Q", 11, false, &[])])
+            + &c("Or", 20, "Fault", &[co("Q", 21, false, &[])])
+            + &c(
+                "Or",
+                30,
+                "Release",
+                &[
+                    co("I1", 31, false, &[11]),
+                    co("I2", 32, true, &[]),
+                    co("Q", 33, false, &[]),
+                ],
+            )
+            + &c(
+                "Or",
+                40,
+                "Pump",
+                &[co("I1", 41, false, &[33]), co("Q", 42, false, &[])],
+            ));
+        let x = explain(&a, &b);
+        let e = x
+            .stories
+            .iter()
+            .flat_map(|s| &s.effects)
+            .find(|e| e.target == "Pump.I1")
+            .unwrap();
+        assert_eq!(
+            render(e.after.as_ref().unwrap(), "✚", 1),
+            ["Release ✚ (OR)", "├─ Demand.Q", "└─ 1"]
+        );
     }
 
     #[test]
