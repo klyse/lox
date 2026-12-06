@@ -601,17 +601,22 @@ fn headline(before: Option<&Expr>, after: Option<&Expr>) -> Option<String> {
 
 /// A short name for an expression in a sentence.
 fn short(e: &Expr) -> String {
+    // a join inside NOT or another join needs brackets: `NOT (a AND b)`
+    let part = |x: &Expr| match x {
+        Expr::Op { block: None, .. } => format!("({})", short(x)),
+        _ => short(x),
+    };
     match e {
         Expr::Leaf { label } => label.clone(),
         Expr::Unwired => "nothing".into(),
-        Expr::Not { of } => format!("NOT {}", short(of)),
+        Expr::Not { of } => format!("NOT {}", part(of)),
         Expr::Op { block: Some(b), .. }
         | Expr::Choose { block: b, .. }
         | Expr::Block { block: b, .. }
         | Expr::SeeAbove { block: b, .. } => b.title.clone(),
         Expr::Op { op, of, .. } => of
             .iter()
-            .map(short)
+            .map(part)
             .collect::<Vec<_>>()
             .join(&format!(" {op} ")),
     }
@@ -1128,6 +1133,20 @@ mod tests {
             panic!("not a join: {:?}", e.after);
         };
         assert_eq!(op, "OR");
+    }
+
+    #[test]
+    fn short_brackets_a_join_under_not() {
+        let leaf = |l: &str| Expr::Leaf { label: l.into() };
+        let join = |op: &str, of: Vec<Expr>| Expr::Op {
+            op: op.into(),
+            block: None,
+            of,
+        };
+        let and = join("AND", vec![leaf("a"), leaf("b")]);
+        assert_eq!(short(&not(and.clone())), "NOT (a AND b)");
+        assert_eq!(short(&join("OR", vec![and, leaf("c")])), "(a AND b) OR c");
+        assert_eq!(short(&not(leaf("a"))), "NOT a");
     }
 
     #[test]
