@@ -6,7 +6,7 @@
 //! every new block that ends the chain (a notification sender). For each root
 //! it writes the signal that reaches it as a formula, before and after: gates
 //! become `AND`/`OR`/`NOT`, inverted inputs `NOT`, several wires into one input
-//! `OR`, a multiplexer `IF … ELSE …`. The formula is expanded through the
+//! `OR` (`AND` on an And gate's input), a multiplexer `IF … ELSE …`. The formula is expanded through the
 //! blocks the change added (or, before, removed) and stops at blocks that were
 //! there all along, which stay named leaves. Roots that share new logic form
 //! one story, and a new block is spelled out once and referenced after.
@@ -30,7 +30,8 @@ pub enum Expr {
     Unwired,
     /// `NOT x`: an inverted input or a `Not` block.
     Not { of: Box<Expr> },
-    /// `AND`/`OR`/`XOR` of a gate, or `OR` of several wires into one input.
+    /// `AND`/`OR`/`XOR` of a gate, or `OR` of several wires into one input
+    /// (`AND` on an And gate's input).
     /// `block` names the gate when it is a block (and whether it is new).
     Op {
         op: String,
@@ -141,7 +142,13 @@ impl Side<'_> {
     }
 
     /// The signal arriving at sink connector `port`.
+    /// Several wires are joined with `OR`, on an And gate's input with `AND`
+    /// (the Miniserver ANDs them there).
     fn input(&self, port: &str, ctx: &mut Ctx) -> Expr {
+        let join = match self.l.port_owner.get(port) {
+            Some((owner, _)) if self.l.blocks.get(owner).is_some_and(|b| b.typ == "And") => "AND",
+            _ => "OR",
+        };
         let srcs = self.inc.get(port).cloned().unwrap_or_default();
         let inv_port = self.l.inverted.contains(port);
         let mut items: Vec<Expr> = srcs
@@ -156,7 +163,7 @@ impl Side<'_> {
             0 => Expr::Unwired,
             1 => items.remove(0),
             _ => Expr::Op {
-                op: "OR".into(),
+                op: join.into(),
                 block: None,
                 of: items,
             },
@@ -1065,6 +1072,62 @@ mod tests {
             render(e.after.as_ref().unwrap(), "✚", 1),
             ["Release ✚ (OR)", "├─ Demand.Q", "├─ 1", "└─ NOT 1"]
         );
+    }
+
+    /// An existing `typ` gate whose `I1` gains a second wire from `Fault`.
+    fn second_wire_on(typ: &str) -> Explained {
+        let demand = c("Or", 10, "Demand", &[co("Q", 11, false, &[])]);
+        let fault = c("Or", 20, "Fault", &[co("Q", 21, false, &[])]);
+        let pump = |from: &[u32]| {
+            c(
+                typ,
+                40,
+                "Pump",
+                &[co("I1", 41, false, from), co("Q", 42, false, &[])],
+            )
+        };
+        let a = doc(demand.clone() + &fault + &pump(&[11]));
+        let b = doc(demand + &fault + &pump(&[11, 21]));
+        explain(&a, &b)
+    }
+
+    #[test]
+    fn several_wires_into_an_and_input_are_anded() {
+        let x = second_wire_on("And");
+        let e = x
+            .stories
+            .iter()
+            .flat_map(|s| &s.effects)
+            .find(|e| e.target == "Pump.I1")
+            .expect("Pump.I1 is an effect");
+        let Some(Expr::Op {
+            op,
+            block: None,
+            of,
+        }) = &e.after
+        else {
+            panic!("not a join: {:?}", e.after);
+        };
+        assert_eq!((op.as_str(), of.len()), ("AND", 2));
+        assert_eq!(e.summary.as_deref(), Some("now only if also: Fault.Q"));
+    }
+
+    #[test]
+    fn several_wires_into_an_or_input_are_ored() {
+        let x = second_wire_on("Or");
+        let e = x
+            .stories
+            .iter()
+            .flat_map(|s| &s.effects)
+            .find(|e| e.target == "Pump.I1")
+            .expect("Pump.I1 is an effect");
+        let Some(Expr::Op {
+            op, block: None, ..
+        }) = &e.after
+        else {
+            panic!("not a join: {:?}", e.after);
+        };
+        assert_eq!(op, "OR");
     }
 
     #[test]
