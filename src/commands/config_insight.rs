@@ -66,9 +66,7 @@ pub fn cmd_diff(
     ctx: &RunContext,
     old: Option<String>,
     new: Option<String>,
-    explain: bool,
-    html: Option<String>,
-    open: bool,
+    text: bool,
 ) -> Result<()> {
     let (old, new) = match (old, new) {
         (Some(o), None) if o.contains("..") && !Path::new(&o).exists() => {
@@ -98,30 +96,7 @@ pub fn cmd_diff(
     };
     let (la, lb) = (Logic::parse(&a.bytes)?, Logic::parse(&b.bytes)?);
     let lines = logic::diff_logic(&la, &lb);
-    let story = (explain || html.is_some()).then(|| logic::explain(&la, &lb));
-    if let (Some(path), Some(s)) = (&html, &story) {
-        let page = logic::story_html::html(&la, &lb, s, &lines, &a.label, &b.label);
-        std::fs::write(path, page).with_context(|| format!("Cannot write {path}"))?;
-        if !ctx.quiet {
-            eprintln!("Wrote {path}");
-        }
-        if open {
-            let opener = if cfg!(target_os = "macos") {
-                "open"
-            } else if cfg!(windows) {
-                "explorer"
-            } else {
-                "xdg-open"
-            };
-            std::process::Command::new(opener)
-                .arg(path)
-                .status()
-                .with_context(|| format!("Cannot open {path} with {opener}"))?;
-        }
-        if !explain {
-            return Ok(());
-        }
-    }
+    let story = logic::explain(&la, &lb);
     if ctx.json {
         return print_json(&serde_json::json!({
             "old": a.label,
@@ -130,23 +105,49 @@ pub fn cmd_diff(
             "explained": story,
         }));
     }
+    if !text && !lines.is_empty() {
+        let page = logic::story_html::html(&la, &lb, &story, &lines, &a.label, &b.label);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or_default();
+        let path = std::env::temp_dir().join(format!("lox-diff-{stamp}.html"));
+        std::fs::write(&path, page).with_context(|| format!("Cannot write {}", path.display()))?;
+        open_in_browser(&path)?;
+        if !ctx.quiet {
+            eprintln!("{} → {}: opened {}", a.label, b.label, path.display());
+        }
+        return Ok(());
+    }
     if !ctx.quiet {
         println!("{} → {}\n", a.label, b.label);
     }
-    if let Some(s) = &story
-        && !lines.is_empty()
-    {
-        if let Some(sum) = lines.first() {
-            println!("{}\n", sum.text);
-        }
-        for l in logic::story::text(s) {
-            println!("{l}");
-        }
-        println!("\nDetails");
-        print_diff(&lines[1..]);
+    let Some((sum, rest)) = lines.split_first() else {
+        print_diff(&lines);
         return Ok(());
+    };
+    println!("{}\n", sum.text);
+    for l in logic::story::text(&story) {
+        println!("{l}");
     }
-    print_diff(&lines);
+    println!("\nDetails");
+    print_diff(rest);
+    Ok(())
+}
+
+/// Open a file with the system's default app (the browser, for HTML).
+fn open_in_browser(path: &Path) -> Result<()> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(path)
+        .status()
+        .with_context(|| format!("Cannot open {} with {opener}", path.display()))?;
     Ok(())
 }
 

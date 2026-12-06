@@ -404,6 +404,7 @@ lox config diff v271                   # from version 271 to the newest config
 lox config diff 2026-08-25 HEAD        # snapshots by save date, commit, version or file
 lox config diff a1b2c3d..e4f5a6b       # a range of commits
 lox config diff old.Loxone new.zip     # two files (.Loxone or backup ZIP)
+lox config diff --text v271            # in the terminal instead of the browser
 lox config show                        # the logic pages: blocks and wires per page
 lox config show -p Wohnzimmer          # one page as Lox Logic source (--all: every page)
 lox config wiring "Licht Wohnzimmer"   # inputs, outputs and non-default parameters of a block

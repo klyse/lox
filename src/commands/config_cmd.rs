@@ -628,7 +628,12 @@ pub(crate) enum ConfigCmd {
         /// Path to a .Loxone XML file (from `lox config extract`)
         file: String,
     },
-    /// What changed in the logic: blocks, parameters and wires, page by page
+    /// What changed in the logic, drawn in the browser
+    ///
+    /// Opens a page that draws every changed logic page with what was added,
+    /// removed and changed, and tells what the change does: each input whose
+    /// signal changed, as a formula before and after. `--text` prints the
+    /// same in the terminal instead.
     ///
     /// OLD and NEW are config files (ZIP or .Loxone) or snapshots of the config
     /// repo: a commit (`abc1234`, `HEAD~1`), a version (`v273`) or a save date
@@ -640,17 +645,9 @@ pub(crate) enum ConfigCmd {
         old: Option<String>,
         /// Newer config (file or snapshot)
         new: Option<String>,
-        /// Explain what the change does: each input whose signal changed,
-        /// as a formula before and after, grouped into stories
-        #[arg(long, short = 'e')]
-        explain: bool,
-        /// Write the explained diff as an HTML page: the stories, and every
-        /// changed logic page drawn with what was added, removed and changed
-        #[arg(long, value_name = "FILE")]
-        html: Option<String>,
-        /// Open the HTML page in the browser (with --html)
-        #[arg(long, requires = "html")]
-        open: bool,
+        /// Print the diff in the terminal instead of opening the browser
+        #[arg(long, short = 't')]
+        text: bool,
     },
     /// List the logic pages, or show a page as Lox Logic source
     Show {
@@ -835,13 +832,7 @@ pub fn cmd_config(ctx: &RunContext, action: ConfigCmd) -> Result<()> {
                 print!("{}", devices_text(&devices));
             }
         }
-        ConfigCmd::Diff {
-            old,
-            new,
-            explain,
-            html,
-            open,
-        } => config_insight::cmd_diff(ctx, old, new, explain, html, open)?,
+        ConfigCmd::Diff { old, new, text } => config_insight::cmd_diff(ctx, old, new, text)?,
         ConfigCmd::Show { page, all, src } => config_insight::cmd_show(ctx, page, all, src)?,
         ConfigCmd::Wiring {
             name,

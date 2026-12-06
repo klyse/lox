@@ -240,9 +240,8 @@ parameters and wires, per page) against the previous snapshot and writes it into
 Every snapshot stays inspectable:
 
 ```bash
-lox config diff v271                   # what changed in the logic since version 271
-lox config diff v271 --explain         # … told as stories: each output's formula before and after
-lox config diff v271 --html d.html --open  # … drawn on the real pages, in the browser
+lox config diff v271                   # what changed in the logic since version 271, in the browser
+lox config diff v271 --text            # the same in the terminal
 lox config wiring "Licht" --trace up   # what drives this light, back to the sensors
 lox config show -p Wohnzimmer          # a logic page as Lox Logic source
 lox config find bewegung               # search blocks by name, type, device, room

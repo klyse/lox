@@ -127,7 +127,7 @@ lox config diff -o json                              # the last config change
 ## Writing logic
 
 Agents can also author Miniserver logic as [Lox Logic](config-as-code) text: `lox logic check --json` returns
-line-numbered errors, `lox config diff base.Loxone out.Loxone` shows the result by name, and only
+line-numbered errors, `lox config diff --text base.Loxone out.Loxone` shows the result by name, and only
 `lox config push --force` (a step for the human) touches the Miniserver. Rules for agents:
 [crates/loxone-config/docs/agents.md](https://github.com/discostu105/lox/blob/main/crates/loxone-config/docs/agents.md).
 
