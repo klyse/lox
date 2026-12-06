@@ -1,0 +1,140 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<ControlList Version="1">
+	<C Type="Document" V="175" U="6a7d0001-0000-0000-ffff6a7d0000c0de" Title="Gartenhaus">
+		<C Type="LoxLIVE" V="175" U="6a7d0002-0000-0000-ffff6a7d0000c0de" Title="Miniserver">
+			<C Type="LoxAIR" V="175" U="6a7d0003-0000-0000-ffff6a7d0000c0de" Title="Air Base Extension">
+				<C Type="LoxAIRDevice" V="175" U="6a7d0004-0000-0000-ffff6a7d0000c0de" Title="Schaltaktor Gewächshaus">
+					<C Type="LoxAIRactor" V="175" U="6a7d0600-0000-0000-ffff6a7d0000c0de" Title="Umwälzpumpe" IName="AQ1" Nio="1">
+						<Co K="I" U="6a7d0601-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0502-0000-0000-ffff6a7d0000c0de"/></Co>
+					</C>
+					<C Type="LoxAIRactor" V="175" U="6a7d0610-0000-0000-ffff6a7d0000c0de" Title="Warnleuchte" IName="AQ2" Nio="1">
+						<Co K="I" U="6a7d0611-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0512-0000-0000-ffff6a7d0000c0de"/></Co>
+					</C>
+					<C Type="LoxAIRactor" V="175" U="6a7d0620-0000-0000-ffff6a7d0000c0de" Title="Ventil Beet" IName="AQ3" Nio="1">
+						<Co K="I" U="6a7d0621-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0522-0000-0000-ffff6a7d0000c0de"/></Co>
+					</C>
+				</C>
+			</C>
+		</C>
+		<C Type="VirtualInCaption" V="175" U="6a7d0005-0000-0000-ffff6a7d0000c0de" Title="Virtuelle Eingänge">
+			<C Type="VirtualIn" V="175" U="6a7d0100-0000-0000-ffff6a7d0000c0de" Title="Raumtemperatur" IName="VI1" Nio="1" Analog="true">
+				<Co K="Q" U="6a7d0101-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0110-0000-0000-ffff6a7d0000c0de" Title="Urlaub" IName="VI2" Nio="1">
+				<Co K="Q" U="6a7d0111-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0120-0000-0000-ffff6a7d0000c0de" Title="Sollwert Komfort" IName="VI3" Nio="1" Analog="true">
+				<Co K="Q" U="6a7d0121-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0130-0000-0000-ffff6a7d0000c0de" Title="Sollwert Frostschutz" IName="VI4" Nio="1" Analog="true">
+				<Co K="Q" U="6a7d0131-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0140-0000-0000-ffff6a7d0000c0de" Title="Wassermelder" IName="VI5" Nio="1">
+				<Co K="Q" U="6a7d0141-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0150-0000-0000-ffff6a7d0000c0de" Title="Regen" IName="VI6" Nio="1">
+				<Co K="Q" U="6a7d0151-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0160-0000-0000-ffff6a7d0000c0de" Title="Wind" IName="VI7" Nio="1">
+				<Co K="Q" U="6a7d0161-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="VirtualIn" V="175" U="6a7d0170-0000-0000-ffff6a7d0000c0de" Title="Bewässerungszeit" IName="VI8" Nio="1">
+				<Co K="Q" U="6a7d0171-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+		</C>
+		<C Type="Page" V="175" U="6a7d0006-0000-0000-ffff6a7d0000c0de" Title="Heizung">
+			<C Type="InputRef" V="175" U="6a7d0300-0000-0000-ffff6a7d0000c0de" Title="Raumtemperatur" Nio="3" Ref="6a7d0100-0000-0000-ffff6a7d0000c0de" Px="96" Py="288" Px2="1440" Py2="984">
+				<Co K="AI" Nc="1" U="6a7d0301-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0101-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0302-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0303-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="InputRef" V="175" U="6a7d0310-0000-0000-ffff6a7d0000c0de" Title="Urlaub" Nio="3" Ref="6a7d0110-0000-0000-ffff6a7d0000c0de" Px="96" Py="1248" Px2="1440" Py2="1944">
+				<Co K="AI" Nc="1" U="6a7d0311-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0111-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0312-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0313-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="InputRef" V="175" U="6a7d0320-0000-0000-ffff6a7d0000c0de" Title="Sollwert Komfort" Nio="3" Ref="6a7d0120-0000-0000-ffff6a7d0000c0de" Px="96" Py="2208" Px2="1440" Py2="2904">
+				<Co K="AI" Nc="1" U="6a7d0321-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0121-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0322-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0323-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="InputRef" V="175" U="6a7d0330-0000-0000-ffff6a7d0000c0de" Title="Sollwert Frostschutz" Nio="3" Ref="6a7d0130-0000-0000-ffff6a7d0000c0de" Px="96" Py="3168" Px2="1440" Py2="3864">
+				<Co K="AI" Nc="1" U="6a7d0331-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0131-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0332-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0333-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="InputRef" V="175" U="6a7d0340-0000-0000-ffff6a7d0000c0de" Title="Wassermelder" Nio="3" Ref="6a7d0140-0000-0000-ffff6a7d0000c0de" Px="96" Py="4128" Px2="1440" Py2="4824">
+				<Co K="AI" Nc="1" U="6a7d0341-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0141-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0342-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0343-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="2Point" V="175" U="6a7d0380-0000-0000-ffff6a7d0000c0de" Title="Heizregler" Nio="4" Px="4800" Py="960" Px2="6144" Py2="1656">
+				<Co K="Input" Nc="1" U="6a7d0381-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0302-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Target" Nc="1" U="6a7d0382-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0425-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Hysteresis" Def="0.5" U="6a7d0383-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0384-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="OutputRef" V="175" U="6a7d0500-0000-0000-ffff6a7d0000c0de" Title="Umwälzpumpe" Nio="2" Ref="6a7d0600-0000-0000-ffff6a7d0000c0de" Px="9600" Py="960" Px2="10944" Py2="1656">
+				<Co K="AI" Nc="1" U="6a7d0501-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0405-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0502-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="OutputRef" V="175" U="6a7d0510-0000-0000-ffff6a7d0000c0de" Title="Warnleuchte" Nio="2" Ref="6a7d0610-0000-0000-ffff6a7d0000c0de" Px="9600" Py="4128" Px2="10944" Py2="4824">
+				<Co K="AI" Nc="1" U="6a7d0511-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0415-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0512-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="2Point" V="175" U="6a7d03f0-0000-0000-ffff6a7d0000c0de" Title="Übertemperatur" Nio="4" Px="4800" Py="2208" Px2="6144" Py2="2904">
+				<Co K="Input" Nc="1" U="6a7d03f1-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0302-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Target" Def="35" U="6a7d03f2-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Hysteresis" Def="2" U="6a7d03f3-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d03f4-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="And" V="175" U="6a7d0400-0000-0000-ffff6a7d0000c0de" Title="Pumpe Freigabe" Nio="3" Px="7104" Py="960" Px2="8448" Py2="1656">
+				<Co K="I1" Nc="1" U="6a7d0401-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0384-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="I2" Inv="true" Nc="1" U="6a7d0402-0000-0000-ffff6a7d0000c0de"><In Input="6a7d03f4-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Q" U="6a7d0405-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="Or" V="175" U="6a7d0410-0000-0000-ffff6a7d0000c0de" Title="Störung" Nio="3" Px="7104" Py="4128" Px2="8448" Py2="4824">
+				<Co K="I1" Nc="1" U="6a7d0411-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0343-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="I2" Nc="1" U="6a7d0412-0000-0000-ffff6a7d0000c0de"><In Input="6a7d03f4-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Q" U="6a7d0415-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="AnalogMultiplexer2" V="175" U="6a7d0420-0000-0000-ffff6a7d0000c0de" Title="Sollwert Auswahl" Nio="4" Px="2496" Py="2208" Px2="3840" Py2="2904">
+				<Co K="Select" Nc="1" U="6a7d0421-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0313-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Input1" Nc="1" U="6a7d0422-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0322-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Input2" Nc="1" U="6a7d0423-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0332-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0425-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+		</C>
+		<C Type="Page" V="175" U="6a7d0007-0000-0000-ffff6a7d0000c0de" Title="Bewässerung">
+			<C Type="InputRef" V="175" U="6a7d0370-0000-0000-ffff6a7d0000c0de" Title="Bewässerungszeit" Nio="3" Ref="6a7d0170-0000-0000-ffff6a7d0000c0de" Px="96" Py="288" Px2="1440" Py2="984">
+				<Co K="AI" Nc="1" U="6a7d0371-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0171-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0372-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0373-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="InputRef" V="175" U="6a7d0350-0000-0000-ffff6a7d0000c0de" Title="Regen" Nio="3" Ref="6a7d0150-0000-0000-ffff6a7d0000c0de" Px="96" Py="1248" Px2="1440" Py2="1944">
+				<Co K="AI" Nc="1" U="6a7d0351-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0151-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0352-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0353-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="InputRef" V="175" U="6a7d0360-0000-0000-ffff6a7d0000c0de" Title="Wind" Nio="3" Ref="6a7d0160-0000-0000-ffff6a7d0000c0de" Px="96" Py="2208" Px2="1440" Py2="2904">
+				<Co K="AI" Nc="1" U="6a7d0361-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0161-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0362-0000-0000-ffff6a7d0000c0de"/>
+				<Co K="Q" U="6a7d0363-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="And" V="175" U="6a7d0440-0000-0000-ffff6a7d0000c0de" Title="Bewässerung Freigabe" Nio="3" Px="4800" Py="288" Px2="6144" Py2="984">
+				<Co K="I1" Nc="1" U="6a7d0441-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0373-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="I2" Inv="true" Nc="1" U="6a7d0442-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0455-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Q" U="6a7d0445-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="OutputRef" V="175" U="6a7d0520-0000-0000-ffff6a7d0000c0de" Title="Ventil Beet" Nio="2" Ref="6a7d0620-0000-0000-ffff6a7d0000c0de" Px="9600" Py="288" Px2="10944" Py2="984">
+				<Co K="AI" Nc="1" U="6a7d0521-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0445-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="AQ" U="6a7d0522-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+			<C Type="Or" V="175" U="6a7d0450-0000-0000-ffff6a7d0000c0de" Title="Wetter Sperre" Nio="3" Px="2496" Py="1728" Px2="3840" Py2="2424">
+				<Co K="I1" Nc="1" U="6a7d0451-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0353-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="I2" Nc="1" U="6a7d0452-0000-0000-ffff6a7d0000c0de"><In Input="6a7d0363-0000-0000-ffff6a7d0000c0de"/></Co>
+				<Co K="Q" U="6a7d0455-0000-0000-ffff6a7d0000c0de"/>
+			</C>
+		</C>
+	</C>
+</ControlList>

@@ -62,7 +62,12 @@ fn side(cfg: &Config, spec: &str) -> Result<Snapshot> {
     }
 }
 
-pub fn cmd_diff(ctx: &RunContext, old: Option<String>, new: Option<String>) -> Result<()> {
+pub fn cmd_diff(
+    ctx: &RunContext,
+    old: Option<String>,
+    new: Option<String>,
+    text: bool,
+) -> Result<()> {
     let (old, new) = match (old, new) {
         (Some(o), None) if o.contains("..") && !Path::new(&o).exists() => {
             let (a, b) = o.split_once("..").unwrap_or_default();
@@ -89,18 +94,131 @@ pub fn cmd_diff(ctx: &RunContext, old: Option<String>, new: Option<String>) -> R
             }
         }
     };
-    let lines = logic::diff(&a.bytes, &b.bytes)?;
+    let (la, lb) = (Logic::parse(&a.bytes)?, Logic::parse(&b.bytes)?);
+    let lines = logic::diff_logic(&la, &lb);
+    let story = logic::explain(&la, &lb);
     if ctx.json {
         return print_json(&serde_json::json!({
             "old": a.label,
             "new": b.label,
             "changes": lines,
+            "explained": story,
         }));
+    }
+    if !text && !lines.is_empty() && wants_browser() {
+        let page = logic::story_html::html(&la, &lb, &story, &lines, &a.label, &b.label);
+        let path = write_new_temp(page.as_bytes())?;
+        match open_in_browser(&path) {
+            Ok(()) => {
+                if !ctx.quiet {
+                    eprintln!("{} → {}: opened {}", a.label, b.label, path.display());
+                }
+                return Ok(());
+            }
+            // no browser: the text says the same, so show it rather than nothing
+            Err(e) => eprintln!(
+                "Could not open the browser ({e:#}); the page is {}. The diff as text:\n",
+                path.display()
+            ),
+        }
     }
     if !ctx.quiet {
         println!("{} → {}\n", a.label, b.label);
     }
-    print_diff(&lines);
+    let Some((sum, rest)) = lines.split_first() else {
+        print_diff(&lines);
+        return Ok(());
+    };
+    println!("{}\n", sum.text);
+    for l in logic::story::text(&story) {
+        println!("{l}");
+    }
+    println!("\nDetails");
+    print_diff(rest);
+    Ok(())
+}
+
+/// The browser opens when someone is at the terminal with a display to see
+/// it. Pipes, scripts, CI and SSH sessions get the text.
+fn wants_browser() -> bool {
+    use std::io::IsTerminal;
+    let set = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
+    // over SSH a Mac or Windows desktop is someone else's screen
+    let remote = set("SSH_CONNECTION") || set("SSH_TTY");
+    let display = (cfg!(any(target_os = "macos", windows)) && !remote)
+        || set("DISPLAY")
+        || set("WAYLAND_DISPLAY");
+    display && std::io::stdout().is_terminal()
+}
+
+/// Write a page to a new file in the temp directory. Each run gets its own
+/// file, so runs at the same moment never open each other's page. Pages
+/// older than a day are removed on the way.
+fn write_new_temp(page: &[u8]) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    let dir = std::env::temp_dir();
+    let day = std::time::Duration::from_secs(24 * 3600);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > day);
+            if old && name.starts_with("lox-diff-") && name.ends_with(".html") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let pid = std::process::id();
+    for n in 0.. {
+        let path = dir.join(format!("lox-diff-{stamp}-{pid}-{n}.html"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                f.write_all(page)
+                    .with_context(|| format!("Cannot write {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("Cannot write {}", path.display())),
+        }
+    }
+    unreachable!("an unbounded range ends")
+}
+
+/// Open a file in the system's default app for HTML.
+fn open_in_browser(path: &Path) -> Result<()> {
+    if cfg!(windows) {
+        // explorer exits with 1 even when it opened the file
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .context("Cannot start explorer")?;
+        return Ok(());
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let status = std::process::Command::new(opener)
+        .arg(path)
+        .status()
+        .with_context(|| format!("Cannot start {opener}"))?;
+    if !status.success() {
+        bail!("{opener} could not open the page ({status})");
+    }
     Ok(())
 }
 

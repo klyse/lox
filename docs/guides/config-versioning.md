@@ -197,6 +197,7 @@ lox config ls                             # list configs on Miniserver
 lox config extract config.zip             # decompress to XML
 lox config users file.Loxone              # list user accounts
 lox config devices file.Loxone            # list hardware devices
-lox config diff old.Loxone new.Loxone     # compare two configs (.Loxone or backup ZIP)
+lox config diff old.Loxone new.Loxone     # compare two configs (.Loxone or backup ZIP), in the browser
+lox config diff --text old.Loxone new.Loxone  # the same in the terminal
 lox config wiring "Licht" --file config.zip   # any of the logic views on a file
 ```
