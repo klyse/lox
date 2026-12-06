@@ -107,12 +107,7 @@ pub fn cmd_diff(
     }
     if !text && !lines.is_empty() {
         let page = logic::story_html::html(&la, &lb, &story, &lines, &a.label, &b.label);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or_default();
-        let path = std::env::temp_dir().join(format!("lox-diff-{stamp}.html"));
-        std::fs::write(&path, page).with_context(|| format!("Cannot write {}", path.display()))?;
+        let path = write_new_temp(page.as_bytes())?;
         open_in_browser(&path)?;
         if !ctx.quiet {
             eprintln!("{} → {}: opened {}", a.label, b.label, path.display());
@@ -135,19 +130,53 @@ pub fn cmd_diff(
     Ok(())
 }
 
-/// Open a file with the system's default app (the browser, for HTML).
+/// Write a page to a new file in the temp directory. Each run gets its own
+/// file, so runs at the same moment never open each other's page.
+fn write_new_temp(page: &[u8]) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let pid = std::process::id();
+    for n in 0.. {
+        let path = std::env::temp_dir().join(format!("lox-diff-{stamp}-{pid}-{n}.html"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                f.write_all(page)
+                    .with_context(|| format!("Cannot write {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("Cannot write {}", path.display())),
+        }
+    }
+    unreachable!("an unbounded range ends")
+}
+
+/// Open a file in the browser: `$BROWSER` when set, else the system's
+/// default app for HTML.
 fn open_in_browser(path: &Path) -> Result<()> {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(windows) {
-        "explorer"
-    } else {
-        "xdg-open"
+    let browser = std::env::var("BROWSER")
+        .ok()
+        .filter(|b| !b.trim().is_empty());
+    let opener = match &browser {
+        Some(b) => b.as_str(),
+        None if cfg!(target_os = "macos") => "open",
+        None if cfg!(windows) => "explorer",
+        None => "xdg-open",
     };
-    std::process::Command::new(opener)
+    let status = std::process::Command::new(opener)
         .arg(path)
         .status()
         .with_context(|| format!("Cannot open {} with {opener}", path.display()))?;
+    if !status.success() {
+        bail!("{opener} could not open {} ({status})", path.display());
+    }
     Ok(())
 }
 

@@ -475,35 +475,44 @@ pub fn explain(a: &Logic, b: &Logic) -> Explained {
 
 /// `old AND x` → "now only if also x", `old OR x` → "now also when x", and
 /// the same inside an inverted input.
-fn headline(before: Option<&Expr>, after: Option<&Expr>) -> Option<String> {
-    let (b, a) = (before?, after?);
-    let rest = |of: &[Expr], old: &Expr| -> Option<String> {
+/// How `after` widens `before`: what a gate or multiplexer put in front of it.
+enum Gain {
+    /// `before AND x`: the input now also needs `x`
+    Needs(Vec<String>),
+    /// `before OR x`: the input now also follows `x`
+    Also(Vec<String>),
+    /// a multiplexer that keeps `before` while `select` is on, else `other`
+    KeptWhileOn { select: String, other: String },
+    /// a multiplexer that keeps `before` while `select` is off, else `other`
+    KeptWhileOff { select: String, other: String },
+    /// another block now sits between `before` and the input
+    Through(String),
+}
+
+fn gain(b: &Expr, a: &Expr) -> Option<Gain> {
+    // what `of` has beyond `old`, as short names
+    let rest = |of: &[Expr], old: &Expr| -> Option<Vec<String>> {
         let flat = |e: &Expr| match e {
             Expr::Op {
                 block: None, of, ..
             } => of.clone(),
             e => vec![e.clone()],
         };
-        let olds = flat(old);
         let mut news: Vec<Expr> = of.iter().flat_map(flat).collect();
-        for o in &olds {
-            let i = news.iter().position(|n| n == o)?;
+        for o in flat(old) {
+            let i = news.iter().position(|n| *n == o)?;
             news.remove(i);
         }
-        (!news.is_empty()).then(|| news.iter().map(short).collect::<Vec<_>>().join(", "))
+        (!news.is_empty()).then(|| news.iter().map(short).collect())
     };
+    let not = |xs: Vec<String>| xs.into_iter().map(|x| format!("NOT {x}")).collect();
     match (b, a) {
-        (_, Expr::Op { op, of, .. }) if op == "AND" => {
-            Some(format!("now only if also: {}", rest(of, b)?))
-        }
-        (_, Expr::Op { op, of, .. }) if op == "OR" => {
-            Some(format!("now also when: {}", rest(of, b)?))
-        }
+        (_, Expr::Op { op, of, .. }) if op == "AND" => Some(Gain::Needs(rest(of, b)?)),
+        (_, Expr::Op { op, of, .. }) if op == "OR" => Some(Gain::Also(rest(of, b)?)),
+        // NOT (x OR y) = NOT x AND NOT y; NOT (x AND y) = NOT x OR NOT y
         (Expr::Not { of: bo }, Expr::Not { of: ao }) => match ao.as_ref() {
-            Expr::Op { op, of, .. } if op == "OR" => Some(format!(
-                "inverted input, now also released by: {}",
-                rest(of, bo)?
-            )),
+            Expr::Op { op, of, .. } if op == "OR" => Some(Gain::Needs(not(rest(of, bo)?))),
+            Expr::Op { op, of, .. } if op == "AND" => Some(Gain::Also(not(rest(of, bo)?))),
             _ => None,
         },
         (
@@ -514,14 +523,59 @@ fn headline(before: Option<&Expr>, after: Option<&Expr>) -> Option<String> {
                 when_off,
                 ..
             },
-        ) if b == when_on.as_ref() => Some(format!(
-            "was always {}; now only while {}, else {}",
-            short(b),
-            short(select),
-            short(when_off)
-        )),
+        ) if b == when_on.as_ref() => Some(Gain::KeptWhileOn {
+            select: short(select),
+            other: short(when_off),
+        }),
+        (
+            _,
+            Expr::Choose {
+                select,
+                when_on,
+                when_off,
+                ..
+            },
+        ) if b == when_off.as_ref() => Some(Gain::KeptWhileOff {
+            select: short(select),
+            other: short(when_on),
+        }),
+        (_, Expr::Block { block, inputs, .. }) if inputs.iter().any(|(_, e)| e == b) => {
+            Some(Gain::Through(format!("{} ({})", block.title, block.typ)))
+        }
         _ => None,
     }
+}
+
+/// One line on what changed for an input: what was put in front of the old
+/// signal, or (read backwards) what was taken away.
+fn headline(before: Option<&Expr>, after: Option<&Expr>) -> Option<String> {
+    let (b, a) = (before?, after?);
+    if let Some(g) = gain(b, a) {
+        let was = short(b);
+        return Some(match g {
+            Gain::Needs(x) => format!("now only if also: {}", x.join(", ")),
+            Gain::Also(x) => format!("now also when: {}", x.join(", ")),
+            Gain::KeptWhileOn { select, other } => {
+                format!("was always {was}; now only while {select}, else {other}")
+            }
+            Gain::KeptWhileOff { select, other } => {
+                format!("was always {was}; now {other} while {select}")
+            }
+            Gain::Through(x) => format!("now through {x}"),
+        });
+    }
+    let now = short(a);
+    Some(match gain(a, b)? {
+        Gain::Needs(x) => format!("no longer needs: {}", x.join(", ")),
+        Gain::Also(x) => format!("no longer when: {}", x.join(", ")),
+        Gain::KeptWhileOn { select, other } => {
+            format!("now always {now}; was {other} unless {select}")
+        }
+        Gain::KeptWhileOff { select, other } => {
+            format!("now always {now}; was {other} while {select}")
+        }
+        Gain::Through(x) => format!("no longer through {x}"),
+    })
 }
 
 /// A short name for an expression in a sentence.
