@@ -146,10 +146,12 @@ fn wants_browser() -> bool {
     if browser_var().is_some() {
         return true;
     }
-    let display = cfg!(any(target_os = "macos", windows))
-        || ["DISPLAY", "WAYLAND_DISPLAY"]
-            .iter()
-            .any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()));
+    let set = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
+    // over SSH a Mac or Windows desktop is someone else's screen
+    let remote = set("SSH_CONNECTION") || set("SSH_TTY");
+    let display = (cfg!(any(target_os = "macos", windows)) && !remote)
+        || set("DISPLAY")
+        || set("WAYLAND_DISPLAY");
     display && std::io::stdout().is_terminal()
 }
 
@@ -230,6 +232,16 @@ fn open_in_browser(path: &Path) -> Result<()> {
     let sep = if cfg!(windows) { ';' } else { ':' };
     let mut last = None;
     for entry in list.split(sep).map(str::trim).filter(|e| !e.is_empty()) {
+        // a program path with spaces (`C:\Program Files\…\firefox.exe`)
+        if Path::new(entry).is_file() {
+            match run_opener(entry, std::slice::from_ref(&file)) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last = Some(e);
+                    continue;
+                }
+            }
+        }
         let mut words = entry.split_whitespace();
         let Some(program) = words.next() else {
             continue;

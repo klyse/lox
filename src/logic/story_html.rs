@@ -436,9 +436,9 @@ pub fn html(
                 ("Before", &e.before, "✖", story_svg::Side::Before, "bf"),
                 ("After", &e.after, "✚", story_svg::Side::After, "af"),
             ] {
-                let label = match (ex, &e.before, &e.after) {
-                    (None, None, _) => "Before: not wired",
-                    (None, _, None) => "After: not wired",
+                let label = match (ex, side) {
+                    (None, story_svg::Side::Before) => "Before: not wired",
+                    (None, story_svg::Side::After) => "After: not wired",
                     _ => label,
                 };
                 let _ = write!(

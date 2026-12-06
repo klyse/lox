@@ -207,10 +207,17 @@ impl Side<'_> {
         let tag = self.tag(uuid);
         if let Some((_, op)) = GATES.iter().find(|(t, _)| *t == b.typ) {
             let mut of: Vec<Expr> = wired.iter().map(|(_, p)| self.input(p, ctx)).collect();
-            // an unwired inverted input is a constant 1: it decides an OR
-            for (_, p) in &ports {
+            // an unwired inverted input is a constant: 1 for the default 0
+            // (it decides an OR), else `NOT v`
+            for (k, p) in &ports {
                 if !self.inc.contains_key(p) && self.l.inverted.contains(p) {
-                    of.push(Expr::Leaf { label: "1".into() });
+                    let label = b
+                        .params
+                        .iter()
+                        .find(|x| x.inverted && &x.key == k)
+                        .map(|x| x.value.clone())
+                        .unwrap_or_else(|| "1".into());
+                    of.push(Expr::Leaf { label });
                 }
             }
             return Expr::Op {
@@ -1036,6 +1043,8 @@ mod tests {
                 &[
                     co("I1", 31, false, &[11]),
                     co("I2", 32, true, &[]),
+                    // inverted with the default 1: reads as NOT 1
+                    co("I3", 34, true, &[]).replace(" U=", " Def=\"1\" U="),
                     co("Q", 33, false, &[]),
                 ],
             )
@@ -1054,7 +1063,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             render(e.after.as_ref().unwrap(), "✚", 1),
-            ["Release ✚ (OR)", "├─ Demand.Q", "└─ 1"]
+            ["Release ✚ (OR)", "├─ Demand.Q", "├─ 1", "└─ NOT 1"]
         );
     }
 
