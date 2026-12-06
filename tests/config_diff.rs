@@ -10,15 +10,11 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config_diff")
 }
 
-/// A browser that must never run: if lox calls it, the command fails.
-const NO_BROWSER: &str = "lox-test-browser-must-not-run";
-
 /// `lox config diff` in the fixture directory, with a private HOME.
 fn diff(home: &tempfile::TempDir, args: &[&str]) -> Command {
     let mut cmd = Command::cargo_bin("lox").unwrap();
     cmd.env("HOME", home.path())
         .env("LOX_CONFIG", home.path().join("config.yaml"))
-        .env("BROWSER", NO_BROWSER)
         .env("NO_COLOR", "1")
         .current_dir(fixtures())
         .args(["config", "diff"])
@@ -192,73 +188,112 @@ fn layout_only_change_opens_nothing() {
 }
 
 #[test]
-fn a_browser_that_fails_still_shows_the_diff() {
-    let home = tempfile::tempdir().unwrap();
-    let out = diff(&home, &["before.Loxone", "after.Loxone"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "a missing browser is not the end");
-    let (o, e) = (
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-    assert!(e.contains("Could not open the browser"), "{e}");
-    assert!(e.contains(NO_BROWSER), "{e}");
-    assert!(o.contains("now only if also: NOT Übertemperatur"), "{o}");
-}
-
-#[test]
 fn a_pipe_gets_the_text_without_asking_for_a_browser() {
     let home = tempfile::tempdir().unwrap();
-    // no $BROWSER and stdout is a pipe: nobody is there to look at a page
-    let out = diff(&home, &["before.Loxone", "after.Loxone"])
-        .env_remove("BROWSER")
-        .output()
-        .unwrap();
-    let (o, e) = (
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-    assert!(out.status.success(), "{e}");
+    // stdout is a pipe: nobody is there to look at a page
+    let (o, e) = run(&home, &["before.Loxone", "after.Loxone"]);
     assert!(o.contains("What it does"), "{o}");
     assert!(!e.contains("opened"), "{e}");
 }
 
-/// A `$BROWSER` script that keeps the page it is given as its last argument.
+/// `lox config diff` at a terminal with a display, the way someone runs it
+/// by hand: `script` gives it a terminal, and a fake system opener (`open`,
+/// `xdg-open`) first on `PATH` stands in for the browser. Returns whether it
+/// succeeded and what the terminal showed.
 #[cfg(unix)]
-fn catcher(home: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+fn at_terminal(home: &tempfile::TempDir, opener: &str, args: &[&str]) -> (bool, String) {
     use std::os::unix::fs::PermissionsExt;
-    let caught = home.path().join("caught.html");
-    let script = home.path().join("browser.sh");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nfor last; do :; done\ncp \"$last\" '{}'\n",
-            caught.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    (script, caught)
-}
-
-/// The page the browser gets, caught by a `$BROWSER` script.
-#[cfg(unix)]
-fn page(home: &tempfile::TempDir, old: &str, new: &str) -> (String, String) {
-    let (script, caught) = catcher(home);
-    let out = diff(home, &[old, new])
-        .env("BROWSER", &script)
+    let bin = home.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["open", "xdg-open"] {
+        let f = bin.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{opener}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let lox = assert_cmd::cargo::cargo_bin("lox");
+    let mut argv: Vec<String> = vec![lox.display().to_string(), "config".into(), "diff".into()];
+    argv.extend(args.iter().map(|a| a.to_string()));
+    let mut cmd = std::process::Command::new("script");
+    if cfg!(target_os = "macos") {
+        cmd.args(["-q", "/dev/null"]).args(&argv);
+    } else {
+        // util-linux: the command as one shell string
+        let line = argv
+            .iter()
+            .map(|a| format!("'{}'", a.replace('\'', r"'\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        cmd.args(["-qec", &line, "/dev/null"]);
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = cmd
+        .env("HOME", home.path())
+        .env("LOX_CONFIG", home.path().join("config.yaml"))
+        .env("NO_COLOR", "1")
+        .env("PATH", path)
+        .env("DISPLAY", ":0")
+        .env_remove("SSH_CONNECTION")
+        .env_remove("SSH_TTY")
+        .current_dir(fixtures())
+        .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    let err = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(out.status.success(), "{err}");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_browser_that_fails_still_shows_the_diff() {
+    let home = tempfile::tempdir().unwrap();
+    let (ok, shown) = at_terminal(&home, "exit 1", &["before.Loxone", "after.Loxone"]);
+    assert!(ok, "a missing browser is not the end\n{shown}");
+    assert!(shown.contains("Could not open the browser"), "{shown}");
     assert!(
-        out.stdout.is_empty(),
-        "the browser variant prints nothing on stdout"
+        shown.contains("now only if also: NOT Übertemperatur"),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn json_and_text_never_open_the_browser_even_at_a_terminal() {
+    for args in [
+        &["-o", "json", "before.Loxone", "after.Loxone"][..],
+        &["--text", "before.Loxone", "after.Loxone"][..],
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let marker = home.path().join("opened");
+        let (ok, shown) = at_terminal(&home, &format!("touch '{}'", marker.display()), args);
+        assert!(ok, "{args:?}\n{shown}");
+        assert!(!marker.exists(), "{args:?} opened the browser");
+        assert!(shown.contains("Übertemperatur"), "{args:?}\n{shown}");
+    }
+}
+
+/// The page the browser gets, kept by the fake opener.
+#[cfg(unix)]
+fn page(home: &tempfile::TempDir, old: &str, new: &str) -> (String, String) {
+    let caught = home.path().join("caught.html");
+    let (ok, shown) = at_terminal(
+        home,
+        &format!("cp \"$1\" '{}'", caught.display()),
+        &[old, new],
+    );
+    assert!(ok, "{shown}");
+    assert!(
+        !shown.contains("What it does"),
+        "the browser opened, so no text\n{shown}"
     );
     (
         std::fs::read_to_string(&caught).expect("the browser got a page"),
-        err,
+        shown,
     )
 }
 
@@ -334,27 +369,6 @@ fn browser_gets_the_drawn_pages_and_the_stories() {
     );
     assert!(html.contains("<p class=\"sum\">now only if also: NOT Übertemperatur</p>"));
     check_script(&html);
-}
-
-#[cfg(unix)]
-#[test]
-fn browser_variable_takes_a_list_and_arguments() {
-    let home = tempfile::tempdir().unwrap();
-    let (script, caught) = catcher(&home);
-    // the first browser is missing, the second takes a flag and %s
-    let list = format!("{NO_BROWSER}:{} --new-window %s", script.display());
-    let out = diff(&home, &["before.Loxone", "after.Loxone"])
-        .env("BROWSER", list)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(out.stdout.is_empty(), "the page opened, so no text");
-    let html = std::fs::read_to_string(caught).expect("the second browser got the page");
-    assert!(html.starts_with("<!doctype html>"));
 }
 
 #[cfg(unix)]

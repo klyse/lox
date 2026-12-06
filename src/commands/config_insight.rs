@@ -138,14 +138,10 @@ pub fn cmd_diff(
     Ok(())
 }
 
-/// The browser opens when someone is at the terminal to see it, or when
-/// `$BROWSER` says which one to use. Pipes, scripts, CI and SSH sessions
-/// without a display get the text.
+/// The browser opens when someone is at the terminal with a display to see
+/// it. Pipes, scripts, CI and SSH sessions get the text.
 fn wants_browser() -> bool {
     use std::io::IsTerminal;
-    if browser_var().is_some() {
-        return true;
-    }
     let set = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
     // over SSH a Mac or Windows desktop is someone else's screen
     let remote = set("SSH_CONNECTION") || set("SSH_TTY");
@@ -153,12 +149,6 @@ fn wants_browser() -> bool {
         || set("DISPLAY")
         || set("WAYLAND_DISPLAY");
     display && std::io::stdout().is_terminal()
-}
-
-fn browser_var() -> Option<String> {
-    std::env::var("BROWSER")
-        .ok()
-        .filter(|b| !b.trim().is_empty())
 }
 
 /// Write a page to a new file in the temp directory. Each run gets its own
@@ -207,64 +197,27 @@ fn write_new_temp(page: &[u8]) -> Result<std::path::PathBuf> {
     unreachable!("an unbounded range ends")
 }
 
-/// Open a file in the browser. `$BROWSER` is a list of commands separated
-/// like `PATH` (`:`, `;` on Windows), tried in turn; `%s` in a command
-/// stands for the file, else the file is added at the end. Without it, the
-/// system's default app for HTML opens it.
+/// Open a file in the system's default app for HTML.
 fn open_in_browser(path: &Path) -> Result<()> {
-    let file = path.to_string_lossy().into_owned();
-    let Some(list) = browser_var() else {
-        if cfg!(windows) {
-            // explorer exits with 1 even when it opened the file
-            std::process::Command::new("explorer")
-                .arg(path)
-                .spawn()
-                .context("Cannot start explorer")?;
-            return Ok(());
-        }
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        return run_opener(opener, &[file]);
-    };
-    let sep = if cfg!(windows) { ';' } else { ':' };
-    let mut last = None;
-    for entry in list.split(sep).map(str::trim).filter(|e| !e.is_empty()) {
-        // a program path with spaces (`C:\Program Files\…\firefox.exe`)
-        if Path::new(entry).is_file() {
-            match run_opener(entry, std::slice::from_ref(&file)) {
-                Ok(()) => return Ok(()),
-                Err(e) => {
-                    last = Some(e);
-                    continue;
-                }
-            }
-        }
-        let mut words = entry.split_whitespace();
-        let Some(program) = words.next() else {
-            continue;
-        };
-        let mut args: Vec<String> = words.map(|w| w.replace("%s", &file)).collect();
-        if !entry.contains("%s") {
-            args.push(file.clone());
-        }
-        match run_opener(program, &args) {
-            Ok(()) => return Ok(()),
-            Err(e) => last = Some(e),
-        }
+    if cfg!(windows) {
+        // explorer exits with 1 even when it opened the file
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .context("Cannot start explorer")?;
+        return Ok(());
     }
-    Err(last.unwrap_or_else(|| anyhow::anyhow!("$BROWSER names no command")))
-}
-
-fn run_opener(program: &str, args: &[String]) -> Result<()> {
-    let status = std::process::Command::new(program)
-        .args(args)
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let status = std::process::Command::new(opener)
+        .arg(path)
         .status()
-        .with_context(|| format!("Cannot start {program}"))?;
+        .with_context(|| format!("Cannot start {opener}"))?;
     if !status.success() {
-        bail!("{program} could not open the page ({status})");
+        bail!("{opener} could not open the page ({status})");
     }
     Ok(())
 }
