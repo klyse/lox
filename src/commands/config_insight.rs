@@ -62,7 +62,14 @@ fn side(cfg: &Config, spec: &str) -> Result<Snapshot> {
     }
 }
 
-pub fn cmd_diff(ctx: &RunContext, old: Option<String>, new: Option<String>) -> Result<()> {
+pub fn cmd_diff(
+    ctx: &RunContext,
+    old: Option<String>,
+    new: Option<String>,
+    explain: bool,
+    html: Option<String>,
+    open: bool,
+) -> Result<()> {
     let (old, new) = match (old, new) {
         (Some(o), None) if o.contains("..") && !Path::new(&o).exists() => {
             let (a, b) = o.split_once("..").unwrap_or_default();
@@ -89,16 +96,55 @@ pub fn cmd_diff(ctx: &RunContext, old: Option<String>, new: Option<String>) -> R
             }
         }
     };
-    let lines = logic::diff(&a.bytes, &b.bytes)?;
+    let (la, lb) = (Logic::parse(&a.bytes)?, Logic::parse(&b.bytes)?);
+    let lines = logic::diff_logic(&la, &lb);
+    let story = (explain || html.is_some()).then(|| logic::explain(&la, &lb));
+    if let (Some(path), Some(s)) = (&html, &story) {
+        let page = logic::story_html::html(&la, &lb, s, &lines, &a.label, &b.label);
+        std::fs::write(path, page).with_context(|| format!("Cannot write {path}"))?;
+        if !ctx.quiet {
+            eprintln!("Wrote {path}");
+        }
+        if open {
+            let opener = if cfg!(target_os = "macos") {
+                "open"
+            } else if cfg!(windows) {
+                "explorer"
+            } else {
+                "xdg-open"
+            };
+            std::process::Command::new(opener)
+                .arg(path)
+                .status()
+                .with_context(|| format!("Cannot open {path} with {opener}"))?;
+        }
+        if !explain {
+            return Ok(());
+        }
+    }
     if ctx.json {
         return print_json(&serde_json::json!({
             "old": a.label,
             "new": b.label,
             "changes": lines,
+            "explained": story,
         }));
     }
     if !ctx.quiet {
         println!("{} → {}\n", a.label, b.label);
+    }
+    if let Some(s) = &story
+        && !lines.is_empty()
+    {
+        if let Some(sum) = lines.first() {
+            println!("{}\n", sum.text);
+        }
+        for l in logic::story::text(s) {
+            println!("{l}");
+        }
+        println!("\nDetails");
+        print_diff(&lines[1..]);
+        return Ok(());
     }
     print_diff(&lines);
     Ok(())

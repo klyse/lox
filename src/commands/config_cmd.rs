@@ -640,6 +640,17 @@ pub(crate) enum ConfigCmd {
         old: Option<String>,
         /// Newer config (file or snapshot)
         new: Option<String>,
+        /// Explain what the change does: each input whose signal changed,
+        /// as a formula before and after, grouped into stories
+        #[arg(long, short = 'e')]
+        explain: bool,
+        /// Write the explained diff as an HTML page: the stories, and every
+        /// changed logic page drawn with what was added, removed and changed
+        #[arg(long, value_name = "FILE")]
+        html: Option<String>,
+        /// Open the HTML page in the browser (with --html)
+        #[arg(long, requires = "html")]
+        open: bool,
     },
     /// List the logic pages, or show a page as Lox Logic source
     Show {
@@ -824,7 +835,13 @@ pub fn cmd_config(ctx: &RunContext, action: ConfigCmd) -> Result<()> {
                 print!("{}", devices_text(&devices));
             }
         }
-        ConfigCmd::Diff { old, new } => config_insight::cmd_diff(ctx, old, new)?,
+        ConfigCmd::Diff {
+            old,
+            new,
+            explain,
+            html,
+            open,
+        } => config_insight::cmd_diff(ctx, old, new, explain, html, open)?,
         ConfigCmd::Show { page, all, src } => config_insight::cmd_show(ctx, page, all, src)?,
         ConfigCmd::Wiring {
             name,

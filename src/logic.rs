@@ -14,6 +14,10 @@ use std::sync::OnceLock;
 use anyhow::{Result, bail};
 use serde::Serialize;
 
+pub mod story;
+pub mod story_html;
+pub use story::explain;
+
 /// A parameter: an unwired connector with a constant (`Def=`) value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Param {
@@ -50,6 +54,9 @@ pub struct Block {
     /// `InputRef`/`OutputRef`: the object it mirrors
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mirrors: Option<String>,
+    /// Where it is drawn on its page: `Px`, `Py`, `Px2`, `Py2`
+    #[serde(skip)]
+    pub rect: Option<[i64; 4]>,
     #[serde(skip)]
     has_ports: bool,
 }
@@ -581,6 +588,10 @@ impl Logic {
                 device,
                 params,
                 mirrors: el.attr("Ref").map(str::to_string),
+                rect: (|| {
+                    let n = |k: &str| el.attr(k)?.parse::<i64>().ok();
+                    Some([n("Px")?, n("Py")?, n("Px2")?, n("Py2")?])
+                })(),
                 has_ports: !ports.is_empty(),
             };
             if block.has_ports {

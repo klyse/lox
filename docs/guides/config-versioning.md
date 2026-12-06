@@ -198,5 +198,7 @@ lox config extract config.zip             # decompress to XML
 lox config users file.Loxone              # list user accounts
 lox config devices file.Loxone            # list hardware devices
 lox config diff old.Loxone new.Loxone     # compare two configs (.Loxone or backup ZIP)
+lox config diff -e old.Loxone new.Loxone  # explain what the change does, as formulas before and after
+lox config diff --html d.html --open      # the changed pages drawn, with the stories beside them
 lox config wiring "Licht" --file config.zip   # any of the logic views on a file
 ```
